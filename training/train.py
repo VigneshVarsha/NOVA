@@ -178,6 +178,7 @@ def train(
     eval_interval: int = 250,
     eval_iters: int = 50,
     log_interval: int = 100,
+    save_every: int = 0,
     weight_decay: float = 0.1,
     grad_clip: float = 1.0,
     data_dir: str | Path = "data/processed",
@@ -312,6 +313,17 @@ def train(
             t_window = now
             steps_in_window = 0
 
+        if save_every > 0 and step_num % save_every == 0 and step_num < max_steps:
+            save_checkpoint(
+                out_path / f"step_{step_num}.pt",
+                model,
+                optimizer,
+                cfg,
+                step_num,
+                last_val_loss,
+                best_val_loss,
+            )
+
     total_time = time.perf_counter() - t_start
     save_checkpoint(
         out_path / "last.pt",
@@ -363,9 +375,13 @@ def main() -> None:
     parser.add_argument("--grad-clip", type=float, default=1.0)
     parser.add_argument("--data-dir", default="data/processed")
     parser.add_argument("--out-dir", default="checkpoints")
+    parser.add_argument("--config", choices=["micro", "mini"], default="micro")
+    parser.add_argument("--save-every", type=int, default=0, help="Optional interval to save step_N.pt checkpoints.")
     parser.add_argument("--resume", default=None)
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
+
+    cfg = NovaConfig.mini() if args.config == "mini" else NovaConfig()
 
     train(
         max_steps=args.max_steps,
@@ -377,11 +393,13 @@ def main() -> None:
         eval_interval=args.eval_interval,
         eval_iters=args.eval_iters,
         log_interval=args.log_interval,
+        save_every=args.save_every,
         weight_decay=args.weight_decay,
         grad_clip=args.grad_clip,
         data_dir=args.data_dir,
         out_dir=args.out_dir,
         resume=args.resume,
+        config=cfg,
         seed=args.seed,
     )
 

@@ -24,3 +24,17 @@ class NovaConfig:
         assert head_dim % 2 == 0, (
             f"head_dim ({head_dim}) must be even for RoPE"
         )
+
+    @classmethod
+    def mini(cls) -> "NovaConfig":
+        """NOVA-Mini preset (~22M-25M params, chat-ready 8k vocab, 512 context)."""
+        return cls(
+            vocab_size=8192,
+            context_length=512,
+            d_model=384,
+            n_layers=8,
+            n_heads=6,
+            ffn_hidden=1024,
+            dropout=0.1,
+            tie_weights=True,
+        )
