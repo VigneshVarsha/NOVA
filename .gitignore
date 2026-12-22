@@ -1,0 +1,30 @@
+
+# Python environments
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# Model checkpoints
+checkpoints/*
+!checkpoints/.gitkeep
+
+# Training outputs
+results/graphs/
+results/logs/
+
+# Dataset files
+data/raw/*
+data/processed/*
+data/datasets/*
+
+# IDE
+.vscode/
+.idea/
+
+# System
+.DS_Store
+Thumbs.db
+
+# Secrets
+.env
