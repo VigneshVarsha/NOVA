@@ -11,6 +11,7 @@ import onnxruntime as ort
 import torch
 import torch.nn as nn
 from onnxruntime.quantization import QuantType, quantize_dynamic
+from onnxruntime.quantization.shape_inference import quant_pre_process
 
 from model import NovaConfig, NovaTransformer
 
@@ -67,12 +68,16 @@ def export_model(
     except TypeError:
         torch.onnx.export(wrapper, (dummy_input,), str(fp32_path), **export_kwargs)
 
-    # Dynamic INT8 quantization for low-memory CPU / Android deployment
+    # Pre-process graph (removes redundant Cast/identity nodes from RMSNorm) before dynamic INT8 quantization.
+    pre_path = out_path / "_nova_micro_pre.onnx"
+    quant_pre_process(str(fp32_path), str(pre_path), skip_symbolic_shape=True)
     quantize_dynamic(
-        model_input=str(fp32_path),
+        model_input=str(pre_path),
         model_output=str(int8_path),
+        op_types_to_quantize=["MatMul", "Gemm"],
         weight_type=QuantType.QInt8,
     )
+    pre_path.unlink(missing_ok=True)
 
     # Save portable config + tokenizer alongside ONNX artifacts
     config_path.write_text(json.dumps(asdict(cfg), indent=2), encoding="utf-8")
