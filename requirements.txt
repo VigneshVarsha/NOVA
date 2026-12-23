@@ -5,3 +5,5 @@ matplotlib
 tokenizers
 tqdm
 pytest
+fastapi
+uvicorn[standard]

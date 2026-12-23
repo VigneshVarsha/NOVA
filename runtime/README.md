@@ -12,7 +12,7 @@ Run `export/export_cross_device.py` to generate:
 
 ## Windows Local Agent (`runtime/windows/nova_agent.py`)
 
-Runs purely on `onnxruntime` + `numpy` + Python stdlib (SQLite memory log at `runtime/windows/nova_memory.db`) with an explicit `[y/N]` user-approval gate before any simulated local action.
+Runs purely on `onnxruntime` + `numpy` + Python stdlib, using the shared SQLite database at `runtime/db/nova.db` and an explicit `[y/N]` user-approval gate before local actions.
 
 ```powershell
 D:\ProgrammingCourse\PROJECT_NOVA\.venv\Scripts\python.exe runtime\windows\nova_agent.py
@@ -23,6 +23,17 @@ Commands inside the loop:
 - `/note <text>` → asks `[y/N]` approval before simulating note creation
 - `/open <app>` → asks `[y/N]` approval before simulating app launch
 - `exit` / `quit` → exits cleanly
+
+## Local Web Chat (`runtime/web/`)
+
+Install the web server dependencies in the project environment and start the app from the repository root:
+
+```powershell
+D:\ProgrammingCourse\PROJECT_NOVA\.venv\Scripts\python.exe -m pip install fastapi "uvicorn[standard]"
+D:\ProgrammingCourse\PROJECT_NOVA\.venv\Scripts\python.exe -m uvicorn runtime.web.server:app --host 127.0.0.1 --port 8000
+```
+
+Open `http://127.0.0.1:8000`. The app uses `export/nova_micro_int8.onnx` and `export/nova_bpe_4k.json` locally; proposed `/note <text>` actions are saved to local memory only after approval.
 
 ## Android Studio Integration (`runtime/android/`)
 

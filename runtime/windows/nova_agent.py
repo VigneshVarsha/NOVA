@@ -2,9 +2,8 @@ from __future__ import annotations
 
 import argparse
 import json
-import sqlite3
 import sys
-from datetime import datetime, timezone
+import uuid
 from pathlib import Path
 
 import numpy as np
@@ -16,37 +15,7 @@ if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
 from tokenizer.bpe import NovaBPETokenizer
-
-
-class NovaMemoryDB:
-    """Lightweight SQLite store for local conversation logs."""
-
-    def __init__(self, db_path: str | Path) -> None:
-        self.db_path = Path(db_path)
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self.conn = sqlite3.connect(str(self.db_path))
-        self.conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS messages (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                ts TEXT NOT NULL,
-                role TEXT NOT NULL,
-                content TEXT NOT NULL
-            )
-            """
-        )
-        self.conn.commit()
-
-    def log(self, role: str, content: str) -> None:
-        ts = datetime.now(timezone.utc).isoformat()
-        self.conn.execute(
-            "INSERT INTO messages (ts, role, content) VALUES (?, ?, ?)",
-            (ts, role, content),
-        )
-        self.conn.commit()
-
-    def close(self) -> None:
-        self.conn.close()
+from runtime.db import NovaDB
 
 
 class NovaOnnxRunner:
@@ -118,56 +87,75 @@ def main() -> None:
     parser.add_argument("--model", default=str(ROOT_DIR / "export" / "nova_micro_int8.onnx"))
     parser.add_argument("--tokenizer", default=str(ROOT_DIR / "export" / "nova_bpe_4k.json"))
     parser.add_argument("--config", default=str(ROOT_DIR / "export" / "nova_config.json"))
-    parser.add_argument("--db", default=str(Path(__file__).resolve().parent / "nova_memory.db"))
+    parser.add_argument("--db", default=str(ROOT_DIR / "runtime" / "db" / "nova.db"))
     parser.add_argument("--max-new-tokens", type=int, default=80)
     parser.add_argument("--temperature", type=float, default=0.8)
     parser.add_argument("--top-k", type=int, default=40)
     args = parser.parse_args()
 
     runner = NovaOnnxRunner(args.model, args.tokenizer, args.config)
-    memory = NovaMemoryDB(args.db)
+    memory = NovaDB(args.db)
+    conversation = memory.create_conversation(
+        f"windows-{uuid.uuid4()}",
+        title="Windows Agent Session",
+        model_name="NOVA-Micro INT8",
+    )
+    conversation_id = conversation["id"]
     print(f"NOVA Windows Agent ready (ONNX INT8). Memory DB: {args.db}")
     print("Commands: '/note <text>' (simulated note), '/open <app>' (simulated launch), 'exit' to quit.\n")
 
-    try:
-        while True:
-            try:
-                user_input = input("You> ").strip()
-            except (EOFError, KeyboardInterrupt):
-                print()
-                break
-            if not user_input:
-                continue
-            if user_input.lower() in {"exit", "quit"}:
-                break
+    while True:
+        try:
+            user_input = input("You> ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            break
+        if not user_input:
+            continue
+        if user_input.lower() in {"exit", "quit"}:
+            break
 
-            memory.log("user", user_input)
+        memory.add_message(conversation_id, "user", user_input)
 
-            if user_input.startswith("/note "):
-                note_text = user_input[len("/note ") :].strip()
-                approved = execute_with_approval(f"Create local note: {note_text!r}")
-                status = f"Action {'approved (simulated)' if approved else 'cancelled'}: /note"
-                memory.log("system", status)
-                continue
-
-            if user_input.startswith("/open "):
-                app_name = user_input[len("/open ") :].strip()
-                approved = execute_with_approval(f"Open application: {app_name!r}")
-                status = f"Action {'approved (simulated)' if approved else 'cancelled'}: /open"
-                memory.log("system", status)
-                continue
-
-            reply = runner.generate(
-                prompt=user_input,
-                max_new_tokens=args.max_new_tokens,
-                temperature=args.temperature,
-                top_k=args.top_k,
+        if user_input.startswith("/note "):
+            note_text = user_input[len("/note ") :].strip()
+            action = memory.log_action(
+                "save_note",
+                {"key": f"note_{uuid.uuid4().hex[:12]}", "value": note_text},
+                conversation_id=conversation_id,
             )
-            memory.log("assistant", reply)
-            print(f"\nNOVA> {reply}\n")
-    finally:
-        memory.close()
+            approved = execute_with_approval(f"Create local note: {note_text!r}")
+            if approved:
+                memory.set_memory(action["payload"]["key"], note_text)
+                memory.update_action_status(action["id"], "approved")
+            else:
+                memory.update_action_status(action["id"], "denied")
+            status = f"Action {'approved (simulated)' if approved else 'cancelled'}: /note"
+            memory.add_message(conversation_id, "system", status)
+            continue
 
+        if user_input.startswith("/open "):
+            app_name = user_input[len("/open ") :].strip()
+            action = memory.log_action(
+                "open_app",
+                {"application": app_name},
+                conversation_id=conversation_id,
+            )
+            approved = execute_with_approval(f"Open application: {app_name!r}")
+            memory.update_action_status(
+                action["id"], "approved" if approved else "denied"
+            )
+            status = f"Action {'approved (simulated)' if approved else 'cancelled'}: /open"
+            memory.add_message(conversation_id, "system", status)
+            continue
 
+        reply = runner.generate(
+            prompt=user_input,
+            max_new_tokens=args.max_new_tokens,
+            temperature=args.temperature,
+            top_k=args.top_k,
+        )
+        memory.add_message(conversation_id, "assistant", reply)
+        print(f"\nNOVA> {reply}\n")
 if __name__ == "__main__":
     main()
