@@ -1,1047 +1,646 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en" data-theme="dark">
-
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>NOVA — Personal AI Agent</title>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>NOVA — Local AI Studio</title>
   <style>
-    :root {
-      --bg-app: #141518;
-      --bg-sidebar: #1b1c20;
-      --bg-surface: #22242a;
-      --bg-elevated: #2a2d35;
-      --bg-user-bubble: #2e3340;
-      --border: #2f323b;
-      --text-primary: #eceef2;
-      --text-secondary: #9aa1b0;
-      --accent: #d97757;
-      --accent-hover: #e48768;
-      --accent-soft: rgba(217, 119, 87, 0.14);
-      --ok: #34a853;
-      --warn: #f59e0b;
-      --err: #ef4444;
-      --radius: 14px;
-      --sidebar-w: 276px;
-      --sidebar-rail-w: 64px;
-      --font: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+    :root, [data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #0c0f16;
+      --surface: rgba(21, 25, 36, 0.72);
+      --surface-solid: #151924;
+      --sidebar: rgba(14, 17, 25, 0.84);
+      --border: rgba(148, 163, 184, 0.16);
+      --text: #eef2ff;
+      --muted: #98a2b8;
+      --gemini-blue: #4f8ef7;
+      --gemini-iris: #8b7cf6;
+      --gemini-rose: #d973a8;
+      --accent: #6ea8fe;
+      --accent-soft: rgba(79, 142, 247, 0.15);
+      --user-bg: rgba(44, 54, 79, 0.72);
+      --code-bg: #0a0d13;
+      --ok: #34d399;
+      --warn: #fbbf24;
+      --err: #fb7185;
+      --aura-opacity: 0.55;
+      --canvas-line: rgba(126, 162, 255, 0.16);
+      --canvas-node: rgba(154, 185, 255, 0.65);
     }
-
     [data-theme="light"] {
-      --bg-app: #f8f7f4;
-      --bg-sidebar: #f0eee9;
-      --bg-surface: #ffffff;
-      --bg-elevated: #f3f1ec;
-      --bg-user-bubble: #ebe7df;
-      --border: #dfdcd4;
-      --text-primary: #1f2328;
-      --text-secondary: #5c6370;
-      --accent: #c45d3c;
-      --accent-hover: #ae4e30;
-      --accent-soft: rgba(196, 93, 60, 0.12);
+      color-scheme: light;
+      --bg: #f6f8fc;
+      --surface: rgba(255, 255, 255, 0.8);
+      --surface-solid: #ffffff;
+      --sidebar: rgba(242, 245, 252, 0.9);
+      --border: rgba(30, 41, 59, 0.11);
+      --text: #171c26;
+      --muted: #5d667a;
+      --gemini-blue: #3b82f6;
+      --gemini-iris: #6d5ce7;
+      --gemini-rose: #c75a8f;
+      --accent: #2563eb;
+      --accent-soft: rgba(59, 130, 246, 0.12);
+      --user-bg: #e7eefc;
+      --code-bg: #f0f3f9;
+      --ok: #059669;
+      --warn: #d97706;
+      --err: #e11d48;
+      --aura-opacity: 0.34;
+      --canvas-line: rgba(59, 130, 246, 0.14);
+      --canvas-node: rgba(79, 118, 224, 0.48);
     }
-
-    * {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0;
-    }
-
-    html,
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; overflow: hidden; }
     body {
-      height: 100vh;
-      width: 100vw;
-      overflow: hidden;
-      font-family: var(--font);
-      background: var(--bg-app);
-      color: var(--text-primary);
-      display: flex;
-      transition: background 0.2s ease, color 0.2s ease;
+      background: var(--bg); color: var(--text);
+      font: 14.5px/1.6 Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
     }
 
-    /* Frozen & Collapsible Left Pane (Gemini-style) */
-    .sidebar {
-      position: relative;
-      height: 100vh;
-      width: var(--sidebar-w);
-      background: var(--bg-sidebar);
+    /* Animated Gemini-inspired aurora background */
+    .aurora {
+      position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden;
+      opacity: var(--aura-opacity);
+    }
+    .blob {
+      position: absolute; border-radius: 50%; filter: blur(95px);
+      animation: drift 18s ease-in-out infinite alternate;
+    }
+    .blob.b1 { width: 48vw; height: 48vw; top: -18vw; left: -10vw; background: radial-gradient(circle, var(--gemini-blue), transparent 70%); }
+    .blob.b2 { width: 44vw; height: 44vw; bottom: -16vw; right: -8vw; background: radial-gradient(circle, var(--gemini-rose), transparent 70%); animation-delay: -6s; animation-duration: 22s; }
+    .blob.b3 { width: 38vw; height: 38vw; top: 22vh; right: 20vw; background: radial-gradient(circle, var(--gemini-iris), transparent 70%); animation-delay: -11s; animation-duration: 25s; }
+    @keyframes drift {
+      0% { transform: translate(0, 0) scale(1); }
+      50% { transform: translate(4vw, 3vh) scale(1.08); }
+      100% { transform: translate(-3vw, -2vh) scale(0.95); }
+    }
+
+    /* Interactive dynamic neural canvas */
+    #neuralCanvas {
+      position: fixed; inset: 0; z-index: 1; pointer-events: none;
+    }
+
+    .app { position: relative; z-index: 2; height: 100vh; display: flex; }
+
+    /* Collapsible Sidebar */
+    aside {
+      width: 280px; flex-shrink: 0; display: flex; flex-direction: column;
+      background: var(--sidebar); backdrop-filter: blur(22px);
       border-right: 1px solid var(--border);
-      display: flex;
-      flex-direction: column;
-      padding: 14px 12px;
-      gap: 12px;
-      flex-shrink: 0;
-      overflow: hidden;
-      transition: width 0.22s cubic-bezier(0.4, 0, 0.2, 1), padding 0.22s ease;
-      z-index: 10;
-    }
-
-    /* Clickable vertical side line to toggle expand/collapse */
-    .sidebar-edge {
-      position: absolute;
-      top: 0;
-      right: 0;
-      width: 6px;
-      height: 100%;
-      cursor: ew-resize;
-      background: transparent;
-      transition: background 0.15s ease;
-      z-index: 20;
-    }
-
-    .sidebar-edge:hover {
-      background: var(--accent-soft);
-      border-right: 2px solid var(--accent);
-    }
-
-    .sidebar-top {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      min-height: 36px;
-    }
-
-    .menu-btn {
-      width: 38px;
-      height: 38px;
-      border-radius: 10px;
-      border: 1px solid transparent;
-      background: transparent;
-      color: var(--text-primary);
-      font-size: 18px;
-      cursor: pointer;
-      display: grid;
-      place-items: center;
-      flex-shrink: 0;
-      transition: background 0.15s, border-color 0.15s;
-    }
-
-    .menu-btn:hover {
-      background: var(--bg-elevated);
-      border-color: var(--border);
-    }
-
-    .brand-title {
-      display: flex;
-      align-items: center;
-      gap: 9px;
-      font-weight: 700;
-      font-size: 15.5px;
-      letter-spacing: 0.4px;
-      white-space: nowrap;
-      overflow: hidden;
-      flex: 1;
-    }
-
-    .brand-dot {
-      width: 24px;
-      height: 24px;
-      border-radius: 7px;
-      background: var(--accent);
-      color: #fff;
-      display: grid;
-      place-items: center;
-      font-size: 13px;
-      flex-shrink: 0;
-    }
-
-    .new-chat-btn {
-      width: 100%;
-      height: 40px;
-      padding: 0 12px;
-      border-radius: 10px;
-      border: 1px solid var(--border);
-      background: var(--bg-surface);
-      color: var(--text-primary);
-      font-weight: 600;
-      font-size: 13.5px;
-      cursor: pointer;
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      white-space: nowrap;
-      overflow: hidden;
-      transition: border-color 0.15s, background 0.15s, padding 0.2s;
-    }
-
-    .new-chat-btn:hover {
-      border-color: var(--accent);
-      background: var(--accent-soft);
-    }
-
-    .new-chat-icon {
-      font-size: 16px;
-      width: 18px;
-      text-align: center;
-      flex-shrink: 0;
-    }
-
-    .sidebar-body {
-      flex: 1;
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-      overflow: hidden;
-      min-height: 0;
-    }
-
-    .section-label {
-      font-size: 11px;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.8px;
-      color: var(--text-secondary);
-      padding: 0 6px;
-      white-space: nowrap;
-    }
-
-    .scroll-list {
-      overflow-y: auto;
-      overflow-x: hidden;
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-      flex: 1;
-      min-height: 60px;
-    }
-
-    .conv-item,
-    .doc-item {
-      padding: 9px 10px;
-      border-radius: 9px;
-      font-size: 13px;
-      cursor: pointer;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      color: var(--text-secondary);
-      transition: background 0.15s, color 0.15s;
-    }
-
-    .conv-item:hover,
-    .conv-item.active {
-      background: var(--bg-elevated);
-      color: var(--text-primary);
-    }
-
-    .conv-title,
-    .doc-name {
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-      flex: 1;
-    }
-
-    .icon-btn-sm {
-      background: transparent;
-      border: none;
-      color: var(--text-secondary);
-      cursor: pointer;
-      padding: 2px 5px;
-      border-radius: 6px;
-      font-size: 12px;
-      flex-shrink: 0;
-    }
-
-    .icon-btn-sm:hover {
-      background: var(--bg-surface);
-      color: var(--text-primary);
-    }
-
-    .rag-box {
-      border-top: 1px solid var(--border);
-      padding-top: 10px;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      max-height: 210px;
-    }
-
-    /* Compact Rail Icons (only shown when collapsed) */
-    .rail-actions {
-      display: none;
-      flex-direction: column;
-      align-items: center;
-      gap: 8px;
-      margin-top: 4px;
-    }
-
-    .rail-btn {
-      width: 40px;
-      height: 40px;
-      border-radius: 10px;
-      border: 1px solid transparent;
-      background: transparent;
-      color: var(--text-secondary);
-      font-size: 17px;
-      cursor: pointer;
-      display: grid;
-      place-items: center;
-      transition: background 0.15s, color 0.15s, border-color 0.15s;
-    }
-
-    .rail-btn:hover {
-      background: var(--bg-elevated);
-      color: var(--text-primary);
-      border-color: var(--border);
-    }
-
-    .sidebar-footer {
-      border-top: 1px solid var(--border);
-      padding-top: 10px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-    }
-
-    .theme-toggle {
-      width: 100%;
-      height: 36px;
-      border-radius: 9px;
-      border: 1px solid var(--border);
-      background: var(--bg-surface);
-      color: var(--text-primary);
-      font-size: 13px;
-      font-family: inherit;
-      cursor: pointer;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: 8px;
-      white-space: nowrap;
+      transition: width 0.25s cubic-bezier(.22,1,.36,1), opacity 0.2s;
       overflow: hidden;
     }
-
-    .theme-toggle:hover {
-      border-color: var(--accent);
+    aside.collapsed { width: 64px; }
+    aside.collapsed .hide-on-collapse { display: none; }
+    .side-top { display: flex; align-items: center; gap: 10px; padding: 14px 12px; }
+    .brand-orb {
+      width: 34px; height: 34px; border-radius: 11px; flex-shrink: 0;
+      background: linear-gradient(135deg, var(--gemini-blue), var(--gemini-iris), var(--gemini-rose));
+      display: grid; place-items: center; color: #fff; font-weight: 800; font-size: 16px;
+      box-shadow: 0 4px 18px rgba(99, 130, 246, 0.35);
+      animation: orbBreathe 4.5s ease-in-out infinite;
     }
-
-    /* Collapsed State (Gemini Mini Icon Rail) */
-    .sidebar.collapsed {
-      width: var(--sidebar-rail-w);
-      padding: 14px 10px;
-      align-items: center;
+    @keyframes orbBreathe { 0%,100% { transform: scale(1); } 50% { transform: scale(1.06); } }
+    .brand-name { font-weight: 750; letter-spacing: .09em; font-size: 14.5px; flex: 1; white-space: nowrap; }
+    .icon-btn {
+      width: 36px; height: 36px; border-radius: 10px; border: 1px solid var(--border);
+      background: var(--surface); color: var(--text); display: grid; place-items: center;
+      cursor: pointer; flex-shrink: 0; transition: transform .15s, border-color .15s, background .15s;
     }
-
-    .sidebar.collapsed .brand-title,
-    .sidebar.collapsed .new-chat-label,
-    .sidebar.collapsed .sidebar-body,
-    .sidebar.collapsed .theme-label {
-      display: none;
+    .icon-btn:hover { border-color: var(--accent); transform: translateY(-1px); }
+    .icon-btn.active { border-color: var(--gemini-rose); color: var(--gemini-rose); }
+    .new-btn {
+      margin: 0 12px 10px; padding: 10px 12px; border-radius: 11px;
+      border: 1px solid var(--border); background: var(--surface);
+      color: var(--text); font-weight: 600; cursor: pointer; text-align: left;
+      display: flex; align-items: center; gap: 8px; transition: border-color .15s, transform .15s;
     }
-
-    .sidebar.collapsed .sidebar-top {
-      justify-content: center;
-      width: 100%;
+    .new-btn:hover { border-color: var(--accent); transform: translateY(-1px); }
+    .side-body { flex: 1; overflow-y: auto; overflow-x: hidden; padding: 4px 12px 12px; display: flex; flex-direction: column; gap: 14px; }
+    .sec-label { font-size: 10.5px; text-transform: uppercase; letter-spacing: .1em; color: var(--muted); padding: 0 4px; margin-bottom: 6px; }
+    .conv-list { display: grid; gap: 4px; }
+    .conv-item {
+      display: flex; align-items: center; gap: 4px; padding: 7px 9px; border-radius: 9px;
+      cursor: pointer; transition: background .15s;
     }
-
-    .sidebar.collapsed .new-chat-btn {
-      width: 40px;
-      padding: 0;
-      justify-content: center;
+    .conv-item:hover, .conv-item.active { background: var(--accent-soft); }
+    .conv-title { flex: 1; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .del-btn { border: 0; background: none; color: var(--muted); opacity: 0; cursor: pointer; padding: 2px 5px; border-radius: 5px; }
+    .conv-item:hover .del-btn { opacity: 1; }
+    .del-btn:hover { color: var(--err); }
+    .side-card {
+      border: 1px solid var(--border); background: var(--surface);
+      border-radius: 12px; padding: 10px; display: grid; gap: 7px;
     }
+    .doc-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12px; }
+    .doc-name { overflow-wrap: anywhere; word-break: break-word; line-height: 1.3; }
+    .mini-btn { border: 1px solid var(--border); background: var(--bg); color: var(--text); border-radius: 7px; padding: 2px 8px; font-size: 11px; cursor: pointer; flex-shrink: 0; }
+    .mini-btn:hover { border-color: var(--accent); }
+    .side-footer { padding: 12px; border-top: 1px solid var(--border); display: flex; gap: 8px; align-items: center; }
 
-    .sidebar.collapsed .rail-actions {
-      display: flex;
-      flex: 1;
+    /* Main area */
+    main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+    header {
+      height: 60px; flex-shrink: 0; display: flex; align-items: center; justify-content: space-between;
+      gap: 10px; padding: 0 20px; border-bottom: 1px solid var(--border);
+      background: var(--sidebar); backdrop-filter: blur(20px);
     }
-
-    .sidebar.collapsed .sidebar-footer {
-      width: 100%;
-      justify-content: center;
+    .h-left, .h-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    select {
+      background: var(--surface-solid); color: var(--text); border: 1px solid var(--border);
+      border-radius: 10px; padding: 6px 11px; font-size: 12.5px; font-weight: 600; outline: none;
     }
-
-    .sidebar.collapsed .theme-toggle {
-      width: 40px;
-      padding: 0;
+    select:focus { border-color: var(--accent); }
+    .pill {
+      display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px;
+      border-radius: 999px; border: 1px solid var(--border); background: var(--surface);
+      font-size: 11.5px; color: var(--muted);
     }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
+    .dot.ok { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
 
-    /* Main Column (independent scroll so left pane stays frozen) */
-    .main {
-      flex: 1;
-      height: 100vh;
-      display: flex;
-      flex-direction: column;
-      min-width: 0;
-      overflow: hidden;
+    /* Live equalizer shown while NOVA thinks */
+    .eq { display: none; align-items: flex-end; gap: 2px; height: 13px; }
+    .eq.on { display: inline-flex; }
+    .eq i { width: 3px; border-radius: 2px; background: linear-gradient(var(--gemini-blue), var(--gemini-rose)); animation: eq 0.8s ease-in-out infinite alternate; }
+    .eq i:nth-child(1) { height: 5px; }
+    .eq i:nth-child(2) { height: 12px; animation-delay: .15s; }
+    .eq i:nth-child(3) { height: 8px; animation-delay: .3s; }
+    @keyframes eq { to { height: 3px; } }
+
+    .chat-wrap { flex: 1; overflow-y: auto; padding: 24px 18px 14px; display: flex; justify-content: center; }
+    .chat-inner { width: min(820px, 100%); display: flex; flex-direction: column; gap: 18px; }
+
+    /* Dynamic Welcome Hero */
+    .welcome { margin: auto; text-align: center; max-width: 600px; padding: 20px 10px; animation: fadeUp .5s ease; }
+    .hero-orb {
+      width: 78px; height: 78px; margin: 0 auto 20px; border-radius: 50%;
+      background: conic-gradient(from 0deg, var(--gemini-blue), var(--gemini-iris), var(--gemini-rose), var(--gemini-blue));
+      padding: 3px; animation: spinSlow 9s linear infinite;
+      box-shadow: 0 0 42px rgba(99, 130, 246, 0.3);
     }
-
-    .topbar {
-      height: 58px;
-      border-bottom: 1px solid var(--border);
-      padding: 0 20px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      background: var(--bg-app);
-      flex-shrink: 0;
+    .hero-orb-inner {
+      width: 100%; height: 100%; border-radius: 50%; background: var(--bg);
+      display: grid; place-items: center; font-size: 28px;
+      animation: spinSlow 9s linear infinite reverse;
     }
-
-    .controls {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      flex-wrap: wrap;
-    }
-
-    select,
-    .pill-btn {
-      background: var(--bg-surface);
-      color: var(--text-primary);
-      border: 1px solid var(--border);
-      border-radius: 9px;
-      padding: 7px 11px;
-      font-size: 13px;
-      font-family: inherit;
-      cursor: pointer;
-      outline: none;
-    }
-
-    select:focus,
-    .pill-btn:hover {
-      border-color: var(--accent);
-    }
-
-    .status-group {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-
-    .status-pill {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      font-size: 12px;
-      padding: 5px 10px;
-      border-radius: 999px;
-      border: 1px solid var(--border);
-      background: var(--bg-surface);
-      color: var(--text-secondary);
-      white-space: nowrap;
-    }
-
-    .dot {
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-      background: var(--warn);
-    }
-
-    .dot.ok {
-      background: var(--ok);
-    }
-
-    /* Scrollable Chat Area */
-    .chat-wrap {
-      flex: 1;
-      overflow-y: auto;
-      padding: 28px 20px;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-    }
-
-    .chat-inner {
-      width: 100%;
-      max-width: 780px;
-      display: flex;
-      flex-direction: column;
-      gap: 18px;
-    }
-
-    .welcome {
-      margin: 60px auto 20px;
-      text-align: center;
-      max-width: 520px;
-    }
-
+    @keyframes spinSlow { to { transform: rotate(360deg); } }
     .welcome h1 {
-      font-size: 26px;
-      font-weight: 600;
-      margin-bottom: 8px;
+      font-size: clamp(28px, 4.5vw, 42px); margin: 0 0 10px; font-weight: 700; letter-spacing: -.03em;
+      background: linear-gradient(110deg, var(--gemini-blue), var(--gemini-iris), var(--gemini-rose));
+      -webkit-background-clip: text; background-clip: text; color: transparent;
     }
-
-    .welcome p {
-      color: var(--text-secondary);
-      font-size: 14px;
-      line-height: 1.5;
+    .welcome p { color: var(--muted); margin: 0 0 22px; font-size: 15px; }
+    .starter-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; text-align: left; }
+    .starter {
+      padding: 13px; border-radius: 13px; border: 1px solid var(--border); background: var(--surface);
+      backdrop-filter: blur(12px); cursor: pointer; transition: transform .18s, border-color .18s, box-shadow .18s;
     }
+    .starter:hover { transform: translateY(-3px); border-color: var(--accent); box-shadow: 0 10px 26px rgba(59, 130, 246, 0.14); }
+    .starter strong { display: block; font-size: 13px; margin-bottom: 3px; }
+    .starter span { font-size: 11.5px; color: var(--muted); }
 
-    .msg {
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-    }
-
-    .msg.user {
-      align-items: flex-end;
-    }
-
-    .msg.assistant {
-      align-items: flex-start;
-    }
-
-    .msg-meta {
-      font-size: 11.5px;
-      color: var(--text-secondary);
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      padding: 0 4px;
-    }
-
+    /* Messages */
+    .msg { display: flex; flex-direction: column; gap: 5px; max-width: 88%; animation: fadeUp .25s ease; }
+    @keyframes fadeUp { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+    .msg.user { align-self: flex-end; }
+    .role { font-size: 11px; color: var(--muted); padding: 0 4px; display: flex; gap: 8px; align-items: center; }
+    .msg.user .role { justify-content: flex-end; }
+    .tools { display: flex; gap: 5px; flex-wrap: wrap; }
+    .tool { font-size: 10.5px; padding: 2px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-weight: 600; }
     .bubble {
-      max-width: 85%;
-      padding: 13px 16px;
-      border-radius: var(--radius);
-      font-size: 14.5px;
-      line-height: 1.6;
-      white-space: pre-wrap;
-      word-break: break-word;
+      padding: 12px 16px; border-radius: 16px; border: 1px solid var(--border);
+      background: var(--surface); backdrop-filter: blur(14px); overflow-wrap: anywhere;
     }
+    .msg.user .bubble { background: var(--user-bg); border-color: transparent; white-space: pre-wrap; border-bottom-right-radius: 5px; }
+    .msg.assistant .bubble { border-bottom-left-radius: 5px; }
+    .msg.error .bubble { border-color: var(--err); color: var(--err); }
+    .bubble p { margin: 0 0 8px; }.bubble p:last-child { margin-bottom: 0; }
+    .bubble ul { margin: 4px 0 8px 18px; padding: 0; }
+    .bubble a { color: var(--accent); }
+    .bubble code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12.5px; background: var(--code-bg); padding: 1px 6px; border-radius: 5px; border: 1px solid var(--border); }
+    .code-wrap { position: relative; margin: 9px 0; }
+    .code-wrap pre { margin: 0; padding: 13px; border-radius: 10px; background: var(--code-bg); border: 1px solid var(--border); overflow-x: auto; }
+    .code-wrap pre code { background: none; border: 0; padding: 0; }
+    .copy-btn {
+      position: absolute; top: 7px; right: 7px; border: 1px solid var(--border);
+      background: var(--surface-solid); color: var(--muted); border-radius: 6px;
+      padding: 2px 8px; font-size: 10.5px; cursor: pointer;
+    }
+    .copy-btn:hover { color: var(--text); border-color: var(--accent); }
 
-    .msg.user .bubble {
-      background: var(--bg-user-bubble);
-      border-bottom-right-radius: 4px;
-    }
-
-    .msg.assistant .bubble {
-      background: var(--bg-surface);
-      border: 1px solid var(--border);
-      border-bottom-left-radius: 4px;
-    }
-
-    .tool-badge {
-      display: inline-block;
-      font-size: 11px;
-      padding: 2px 8px;
-      border-radius: 999px;
-      background: var(--accent-soft);
-      color: var(--accent);
-      margin-right: 6px;
-      margin-bottom: 6px;
-      font-weight: 600;
-    }
-
-    .action-card {
-      margin-top: 8px;
-      padding: 12px 14px;
-      border-radius: 12px;
-      border: 1px solid var(--accent);
-      background: var(--accent-soft);
-      max-width: 85%;
-      font-size: 13px;
-    }
-
-    .action-btns {
-      display: flex;
-      gap: 8px;
-      margin-top: 10px;
-    }
-
-    .btn-approve {
-      background: var(--accent);
-      color: #fff;
-      border: none;
-      padding: 6px 14px;
-      border-radius: 8px;
-      font-weight: 600;
-      cursor: pointer;
-    }
-
-    .btn-deny {
-      background: var(--bg-surface);
-      color: var(--text-primary);
-      border: 1px solid var(--border);
-      padding: 6px 14px;
-      border-radius: 8px;
-      cursor: pointer;
-    }
+    .action-card { border: 1px solid var(--accent); background: var(--surface-solid); border-radius: 13px; padding: 13px; max-width: 500px; }
+    .action-card pre { background: var(--code-bg); padding: 8px; border-radius: 8px; font-size: 11.5px; overflow-x: auto; margin: 8px 0 10px; }
+    .action-btns { display: flex; gap: 8px; }
+    .btn-primary { background: linear-gradient(120deg, var(--gemini-blue), var(--gemini-iris)); color: #fff; border: 0; border-radius: 8px; padding: 6px 14px; font-weight: 600; cursor: pointer; }
+    .btn-ghost { background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 6px 14px; cursor: pointer; }
 
     /* Composer */
-    .composer-area {
-      padding: 12px 20px 20px;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 8px;
-      flex-shrink: 0;
-    }
-
-    .chips {
-      width: 100%;
-      max-width: 780px;
-      display: flex;
-      gap: 8px;
-      flex-wrap: wrap;
-    }
-
-    .chip {
-      font-size: 12px;
-      padding: 5px 11px;
-      border-radius: 999px;
-      background: var(--bg-surface);
-      border: 1px solid var(--border);
-      color: var(--text-secondary);
-      cursor: pointer;
-    }
-
-    .chip:hover {
-      border-color: var(--accent);
-      color: var(--text-primary);
-    }
-
+    .composer-area { padding: 10px 18px 18px; display: flex; flex-direction: column; align-items: center; gap: 7px; }
     .composer {
-      width: 100%;
-      max-width: 780px;
-      background: var(--bg-surface);
-      border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 10px 12px;
-      display: flex;
-      align-items: flex-end;
-      gap: 8px;
-      box-shadow: 0 4px 20px rgba(0, 0, 0, 0.08);
+      width: min(820px, 100%); background: var(--surface); backdrop-filter: blur(20px);
+      border: 1px solid var(--border); border-radius: 18px; padding: 9px 11px;
+      display: flex; align-items: flex-end; gap: 7px;
+      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.14); transition: border-color .18s, box-shadow .18s;
     }
-
-    .composer:focus-within {
-      border-color: var(--accent);
-    }
-
-    textarea {
-      flex: 1;
-      background: transparent;
-      border: none;
-      color: var(--text-primary);
-      font-family: inherit;
-      font-size: 14.5px;
-      resize: none;
-      max-height: 160px;
-      min-height: 24px;
-      padding: 6px 4px;
-      outline: none;
-    }
-
+    .composer:focus-within { border-color: var(--gemini-blue); box-shadow: 0 8px 36px rgba(79, 142, 247, 0.2); }
+    textarea { flex: 1; border: 0; outline: 0; resize: vertical; min-height: 36px; max-height: 150px; background: transparent; color: var(--text); padding: 7px 8px; font: inherit; }
     .send-btn {
-      background: var(--accent);
-      color: #fff;
-      border: none;
-      border-radius: 10px;
-      padding: 8px 16px;
-      font-weight: 600;
-      font-size: 13.5px;
-      cursor: pointer;
+      width: 38px; height: 38px; border-radius: 11px; border: 0; flex-shrink: 0;
+      background: linear-gradient(135deg, var(--gemini-blue), var(--gemini-iris), var(--gemini-rose));
+      color: #fff; font-weight: 700; font-size: 16px; cursor: pointer; transition: transform .15s, opacity .15s;
     }
-
-    .send-btn:hover {
-      background: var(--accent-hover);
-    }
-
-    .send-btn:disabled {
-      opacity: 0.5;
-      cursor: not-allowed;
-    }
-
-    .tool-icon {
-      background: transparent;
-      border: 1px solid transparent;
-      color: var(--text-secondary);
-      border-radius: 9px;
-      padding: 7px 9px;
-      cursor: pointer;
-      font-size: 15px;
-    }
-
-    .tool-icon:hover,
-    .tool-icon.active {
-      background: var(--bg-elevated);
-      color: var(--accent);
-      border-color: var(--border);
-    }
-
-    .hint {
-      font-size: 11.5px;
-      color: var(--text-secondary);
-    }
+    .send-btn:hover { transform: scale(1.06); }
+    .send-btn:disabled { opacity: .45; cursor: wait; transform: none; }
+    .hint { color: var(--muted); font-size: 11px; text-align: center; }
+    @media (max-width: 780px) { aside { position: fixed; z-index: 20; height: 100vh; } aside.collapsed { width: 0; border: 0; } }
   </style>
 </head>
-
 <body>
-  <aside id="sidebar" class="sidebar">
-    <div id="sidebarEdge" class="sidebar-edge" title="Click to expand or collapse sidebar"></div>
+  <div class="aurora">
+    <div class="blob b1"></div>
+    <div class="blob b2"></div>
+    <div class="blob b3"></div>
+  </div>
+  <canvas id="neuralCanvas"></canvas>
 
-    <div class="sidebar-top">
-      <button id="menuToggleBtn" class="menu-btn" title="Expand / Collapse menu">☰</button>
-      <div class="brand-title">
-        <div class="brand-dot">✦</div>
-        <span>NOVA 2.0</span>
+  <div class="app">
+    <aside id="sidebar">
+      <div class="side-top">
+        <div class="brand-orb">✦</div>
+        <span class="brand-name hide-on-collapse">NOVA</span>
+        <button class="icon-btn" id="collapseBtn" title="Toggle sidebar">☰</button>
       </div>
-    </div>
-
-    <button id="newChatBtn" class="new-chat-btn" title="New Chat">
-      <span class="new-chat-icon">＋</span>
-      <span class="new-chat-label">New Chat</span>
-    </button>
-
-    <!-- Shown only when collapsed into Gemini-style icon rail -->
-    <div class="rail-actions">
-      <button id="railDocsBtn" class="rail-btn" title="Open Documents (RAG)">📄</button>
-      <button id="railUploadBtn" class="rail-btn" title="Upload Document">📎</button>
-    </div>
-
-    <!-- Shown when expanded -->
-    <div class="sidebar-body">
-      <div class="section-label">Conversations</div>
-      <div id="convList" class="scroll-list"></div>
-
-      <div class="rag-box">
-        <div class="section-label">My Documents (RAG)</div>
-        <div id="docList" class="scroll-list"></div>
+      <button class="new-btn" id="newChatBtn"><span>＋</span><span class="hide-on-collapse">New chat</span></button>
+      <div class="side-body hide-on-collapse">
+        <section>
+          <div class="sec-label">Conversations</div>
+          <div class="conv-list" id="convList"></div>
+        </section>
+        <section class="side-card">
+          <div class="sec-label" style="padding:0;margin:0;">My Documents (RAG)</div>
+          <div id="docList" style="display:grid;gap:6px;max-height:150px;overflow-y:auto;"></div>
+        </section>
+        <section class="side-card" style="margin-top:auto;">
+          <div class="sec-label" style="padding:0;margin:0;">Local Memory</div>
+          <div id="memList" style="display:grid;gap:5px;max-height:110px;overflow-y:auto;font-size:12px;color:var(--muted);"></div>
+        </section>
       </div>
-    </div>
-
-    <div class="sidebar-footer">
-      <button id="themeBtn" class="theme-toggle" title="Switch Light / Dark theme">
-        <span id="themeIcon">☀️</span>
-        <span class="theme-label" id="themeLabel">Light Mode</span>
-      </button>
-    </div>
-  </aside>
-
-  <main class="main">
-    <header class="topbar">
-      <div class="controls">
-        <select id="modeSelect">
-          <option value="nova-ollama">NOVA Local • Ollama</option>
-          <option value="nova-agent">NOVA Cloud • Gemini</option>
-          <option value="nova-micro">NOVA Custom • Local ONNX</option>
-        </select>
-        <select id="ollamaModelSelect">
-          <option value="">Detecting models...</option>
-        </select>
+      <div class="side-footer">
+        <button class="icon-btn" id="themeBtn" title="Switch Light / Dark theme">☀️</button>
+        <span class="hide-on-collapse" id="themeLabel" style="font-size:12px;color:var(--muted);">Light Mode</span>
       </div>
-      <div class="status-group">
-        <div class="status-pill"><span id="dotOllama" class="dot"></span><span id="txtOllama">Ollama</span></div>
-        <div class="status-pill"><span id="dotRag" class="dot"></span><span id="txtRag">RAG</span></div>
-        <div class="status-pill"><span class="dot ok"></span><span>Local DB</span></div>
-      </div>
-    </header>
+    </aside>
 
-    <section id="chatWrap" class="chat-wrap">
-      <div id="chatInner" class="chat-inner">
-        <div class="welcome">
-          <h1>Hello! I'm NOVA.</h1>
-          <p>Your local-first personal AI agent. Click the input box to type or use <strong>Wispr Flow</strong>
-            dictation, drop documents for RAG search, or ask me to run approved PC tasks.</p>
+    <main>
+      <header>
+        <div class="h-left">
+          <select id="modeSelect" aria-label="Select model">
+            <option value="nova-standalone">NOVA Standalone • 4B GGUF (No Ollama)</option>
+            <option value="nova-custom">NOVA Custom • 17.3M Coder SFT</option>
+            <option value="nova-ollama">NOVA Local • Ollama</option>
+            <option value="nova-agent">NOVA Cloud • Gemini</option>
+            <option value="nova-micro">NOVA-Micro • TinyStories ONNX</option>
+          </select>
+          <select id="ollamaModelSelect" style="display:none;"></select>
+          <span class="eq" id="eqBars"><i></i><i></i><i></i></span>
         </div>
-      </div>
-    </section>
+        <div class="h-right">
+          <span class="pill"><i class="dot" id="dotEngine"></i><span id="txtEngine">Engine…</span></span>
+          <span class="pill"><i class="dot" id="dotRag"></i><span id="txtRag">RAG</span></span>
+          <span class="pill"><i class="dot ok"></i><span>DB</span></span>
+        </div>
+      </header>
 
-    <footer class="composer-area">
-      <div class="chips">
-        <button class="chip" data-fill="List my indexed documents">My Documents</button>
-        <button class="chip" data-fill="Search my documents for ">Search Docs</button>
-        <button class="chip" data-fill="Create a local note called plan.txt with ">Create Note</button>
-        <button class="chip" data-fill="Remember that ">Save Memory</button>
-      </div>
-      <div class="composer">
-        <input id="fileInput" type="file" hidden accept=".pdf,.docx,.pptx,.txt,.md,.csv,.json,.py,.js" />
-        <button id="uploadBtn" class="tool-icon" title="Upload file to RAG">📎</button>
-        <button id="micBtn" class="tool-icon" title="Browser Voice Input (or use Wispr Flow hotkey)">🎙️</button>
-        <button id="ttsBtn" class="tool-icon" title="Toggle Spoken Replies">🔊</button>
-        <textarea id="msgInput" rows="1"
-          placeholder="Ask NOVA anything — or press your Wispr Flow hotkey to dictate..."></textarea>
-        <button id="sendBtn" class="send-btn">Send</button>
-      </div>
-      <div class="hint">Tip: Click ☰ or the sidebar edge line to collapse/expand the frozen left pane.</div>
-    </footer>
-  </main>
+      <section class="chat-wrap" id="chatWrap">
+        <div class="chat-inner" id="chatInner"></div>
+      </section>
+
+      <footer class="composer-area">
+        <form class="composer" id="chatForm">
+          <input type="file" id="fileInput" hidden accept=".pdf,.docx,.pptx,.txt,.md,.csv,.json,.py,.js" />
+          <button type="button" class="icon-btn" id="uploadBtn" title="Attach doc to RAG">📎</button>
+          <button type="button" class="icon-btn" id="micBtn" title="Voice input (Wispr Flow / browser STT)">🎤</button>
+          <button type="button" class="icon-btn" id="ttsBtn" title="Toggle spoken replies">🔊</button>
+          <textarea id="msgInput" rows="1" placeholder="Ask NOVA anything, drop a file, or dictate…" required></textarea>
+          <button type="submit" class="send-btn" id="sendBtn" aria-label="Send">↑</button>
+        </form>
+        <div class="hint" id="hint">Interactive local AI workspace · PC actions always ask for approval</div>
+      </footer>
+    </main>
+  </div>
 
   <script>
-    const state = { convId: null, tts: false, busy: false };
     const $ = (id) => document.getElementById(id);
+    const state = { convId: null, busy: false, tts: false, wispr: false, rec: null, pulse: 0 };
 
-    // Collapsible Gemini-style sidebar (remembers preference)
-    function setSidebarCollapsed(collapsed) {
-      $("sidebar").classList.toggle("collapsed", collapsed);
-      localStorage.setItem("nova_sidebar_collapsed", collapsed ? "1" : "0");
+    // ----- Dynamic Interactive Neural Constellation Canvas -----
+    const canvas = $("neuralCanvas");
+    const ctx = canvas.getContext("2d");
+    let W = 0, H = 0, mouse = { x: -999, y: -999 };
+    const nodes = Array.from({ length: 46 }, () => ({
+      x: Math.random(), y: Math.random(),
+      vx: (Math.random() - 0.5) * 0.00045,
+      vy: (Math.random() - 0.5) * 0.00045,
+      r: 1.4 + Math.random() * 2.2
+    }));
+    const ripples = [];
+    function resize() { W = canvas.width = window.innerWidth; H = canvas.height = window.innerHeight; }
+    window.addEventListener("resize", resize); resize();
+    window.addEventListener("mousemove", (e) => { mouse.x = e.clientX; mouse.y = e.clientY; });
+    function spawnRipple(x = W * 0.5, y = H * 0.8) { ripples.push({ x, y, r: 10, a: 0.55 }); }
+
+    function drawCanvas() {
+      ctx.clearRect(0, 0, W, H);
+      const speedMult = state.busy ? 3.2 : 1.0;
+      const cs = getComputedStyle(document.documentElement);
+      const lineCol = cs.getPropertyValue("--canvas-line").trim();
+      const nodeCol = cs.getPropertyValue("--canvas-node").trim();
+
+      for (const n of nodes) {
+        n.x += n.vx * speedMult; n.y += n.vy * speedMult;
+        if (n.x < 0 || n.x > 1) n.vx *= -1;
+        if (n.y < 0 || n.y > 1) n.vy *= -1;
+        const px = n.x * W, py = n.y * H;
+        const dx = mouse.x - px, dy = mouse.y - py, dist = Math.hypot(dx, dy);
+        if (dist < 180) { n.x -= (dx / dist) * 0.00035; n.y -= (dy / dist) * 0.00035; }
+      }
+
+      ctx.strokeStyle = lineCol; ctx.lineWidth = 1;
+      for (let i = 0; i < nodes.length; i++) {
+        const ax = nodes[i].x * W, ay = nodes[i].y * H;
+        for (let j = i + 1; j < nodes.length; j++) {
+          const bx = nodes[j].x * W, by = nodes[j].y * H;
+          if (Math.hypot(ax - bx, ay - by) < 145) {
+            ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
+          }
+        }
+        if (Math.hypot(mouse.x - ax, mouse.y - ay) < 170) {
+          ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(mouse.x, mouse.y); ctx.stroke();
+        }
+      }
+
+      ctx.fillStyle = nodeCol;
+      for (const n of nodes) {
+        ctx.beginPath(); ctx.arc(n.x * W, n.y * H, n.r + (state.busy ? Math.sin(Date.now() * 0.008) * 0.7 : 0), 0, Math.PI * 2); ctx.fill();
+      }
+
+      for (let i = ripples.length - 1; i >= 0; i--) {
+        const rp = ripples[i];
+        rp.r += 7; rp.a -= 0.014;
+        if (rp.a <= 0) { ripples.splice(i, 1); continue; }
+        ctx.strokeStyle = `rgba(110, 168, 254, ${rp.a})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(rp.x, rp.y, rp.r, 0, Math.PI * 2); ctx.stroke();
+      }
+      requestAnimationFrame(drawCanvas);
     }
-    setSidebarCollapsed(localStorage.getItem("nova_sidebar_collapsed") === "1");
+    requestAnimationFrame(drawCanvas);
 
-    function toggleSidebar() {
-      setSidebarCollapsed(!$("sidebar").classList.contains("collapsed"));
-    }
-    $("menuToggleBtn").onclick = toggleSidebar;
-    $("sidebarEdge").onclick = toggleSidebar;
-    $("railDocsBtn").onclick = () => setSidebarCollapsed(false);
-    $("railUploadBtn").onclick = () => $("fileInput").click();
-
-    // Theme toggle (Obsidian Dark <-> Warm Ivory Light)
-    function applyTheme(theme) {
-      document.documentElement.setAttribute("data-theme", theme);
-      localStorage.setItem("nova_theme", theme);
-      $("themeIcon").textContent = theme === "dark" ? "☀️" : "🌙";
-      $("themeLabel").textContent = theme === "dark" ? "Light Mode" : "Dark Mode";
+    // ----- Theme & Sidebar -----
+    function applyTheme(t) {
+      document.documentElement.setAttribute("data-theme", t);
+      localStorage.setItem("nova_theme", t);
+      $("themeBtn").textContent = t === "dark" ? "☀️" : "🌙";
+      $("themeLabel").textContent = t === "dark" ? "Light Mode" : "Dark Mode";
     }
     applyTheme(localStorage.getItem("nova_theme") || "dark");
-    $("themeBtn").onclick = () => {
-      const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
-      applyTheme(next);
-    };
+    $("themeBtn").onclick = () => applyTheme(document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark");
+    $("collapseBtn").onclick = () => $("sidebar").classList.toggle("collapsed");
+
+    // ----- Safe Markdown + Copy Code -----
+    const esc = (s) => String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+    function renderMd(raw) {
+      const blocks = [];
+      let w = String(raw || "").replace(/```([\w-]*)\n?([\s\S]*?)```/g, (_, _l, code) => {
+        const safe = esc(code.trimEnd());
+        blocks.push(`<div class="code-wrap"><button class="copy-btn" type="button">Copy</button><pre><code>${safe}</code></pre></div>`);
+        return `@@CB${blocks.length - 1}@@`;
+      });
+      w = esc(w).replace(/`([^`\n]+)`/g,"<code>$1</code>").replace(/\*\*([^*]+)\*\*/g,"<strong>$1</strong>").replace(/\*([^*\n]+)\*/g,"<em>$1</em>").replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,'<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+      let html = "", inList = false;
+      for (const line of w.split(/\r?\n/)) {
+        const m = line.match(/^\s*[-*]\s+(.*)$/);
+        if (m) { if (!inList) { html += "<ul>"; inList = true; } html += `<li>${m[1]}</li>`; }
+        else { if (inList) { html += "</ul>"; inList = false; } if (!line.trim()) continue; html += /^@@CB\d+@@$/.test(line.trim()) ? line.trim() : `<p>${line}</p>`; }
+      }
+      if (inList) html += "</ul>";
+      return html.replace(/@@CB(\d+)@@/g, (_, i) => blocks[Number(i)] || "");
+    }
+    document.addEventListener("click", (e) => {
+      if (e.target.classList.contains("copy-btn")) {
+        const code = e.target.parentElement.querySelector("code").innerText;
+        navigator.clipboard.writeText(code);
+        e.target.textContent = "Copied!";
+        setTimeout(() => e.target.textContent = "Copy", 1200);
+      }
+    });
 
     async function api(url, opts = {}) {
-      const res = await fetch(url, opts);
-      if (!res.ok) throw new Error(await res.text());
+      const isForm = opts.body instanceof FormData;
+      const res = await fetch(url, { ...(isForm ? {} : { headers: { "Content-Type": "application/json" } }), ...opts });
+      if (!res.ok) { const b = await res.json().catch(() => ({})); throw new Error(b.detail || `HTTP ${res.status}`); }
       return res.json();
     }
 
-    async function refreshHealth() {
-      try {
-        const h = await api("/api/health");
-        $("dotOllama").classList.toggle("ok", !!h.ollama_connected);
-        $("txtOllama").textContent = h.ollama_connected ? "Ollama Ready" : "Ollama Offline";
-        $("dotRag").classList.toggle("ok", !!h.rag_connected);
-        $("txtRag").textContent = h.rag_connected ? `RAG (${h.rag_doc_count || 0})` : "RAG Offline";
-
-        const models = h.ollama_models || [];
-        const sel = $("ollamaModelSelect");
-        sel.innerHTML = models.length
-          ? models.map((m) => `<option value="${m}">${m}</option>`).join("")
-          : `<option value="">No local model</option>`;
-      } catch (e) {
-        console.error("Health check failed:", e);
-      }
+    function setBusy(b) {
+      state.busy = b;
+      $("sendBtn").disabled = b;
+      $("eqBars").classList.toggle("on", b);
     }
 
-    async function loadConversations() {
-      const list = await api("/api/conversations");
-      const items = Array.isArray(list) ? list : (list.conversations || []);
-      $("convList").innerHTML = items.map((c) => `
-        <div class="conv-item ${c.id === state.convId ? "active" : ""}" data-id="${c.id}">
-          <span class="conv-title">${escapeHtml(c.title || "New Chat")}</span>
-          <button class="icon-btn-sm del-conv" data-id="${c.id}" title="Delete">✕</button>
-        </div>
-      `).join("");
-
-      document.querySelectorAll(".conv-item").forEach((el) => {
-        el.onclick = (e) => {
-          if (e.target.classList.contains("del-conv")) return;
-          openConversation(el.dataset.id);
-        };
-      });
-      document.querySelectorAll(".del-conv").forEach((btn) => {
-        btn.onclick = async (e) => {
-          e.stopPropagation();
-          await fetch(`/api/conversations/${btn.dataset.id}`, { method: "DELETE" });
-          if (state.convId === btn.dataset.id) { state.convId = null; renderWelcome(); }
-          loadConversations();
-        };
-      });
-    }
-
-    async function loadDocuments() {
-      try {
-        const res = await api("/api/rag/documents");
-        const docs = Array.isArray(res) ? res : (res.documents || []);
-        $("docList").innerHTML = docs.length
-          ? docs.map((d) => `
-              <div class="doc-item">
-                <span class="doc-name" title="${escapeHtml(d.filename)}">📄 ${escapeHtml(d.filename)}</span>
-                <button class="icon-btn-sm sum-doc" data-id="${d.id}" data-name="${escapeHtml(d.filename)}">Sum</button>
-              </div>
-            `).join("")
-          : `<div style="font-size:12px;color:var(--text-secondary);padding:4px 6px;">No docs yet. Click 📎 to upload.</div>`;
-
-        document.querySelectorAll(".sum-doc").forEach((b) => {
-          b.onclick = () => sendMessage(`Summarize the document "${b.dataset.name}" (doc_id: ${b.dataset.id}).`);
-        });
-      } catch {
-        $("docList").innerHTML = `<div style="font-size:12px;color:var(--text-secondary);padding:4px 6px;">RAG service offline.</div>`;
-      }
-    }
-
-    function escapeHtml(str) {
-      return String(str).replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
-    }
-
-    function renderWelcome() {
+    function showWelcome() {
       $("chatInner").innerHTML = `
         <div class="welcome">
-          <h1>Hello! I'm NOVA.</h1>
-          <p>Your local-first personal AI agent. Click the input box to type or use <strong>Wispr Flow</strong> dictation, drop documents for RAG search, or ask me to run approved PC tasks.</p>
+          <div class="hero-orb"><div class="hero-orb-inner">✦</div></div>
+          <h1>Hello, I'm NOVA</h1>
+          <p>Your standalone local AI companion — interactive, private, coding-ready, and wired to your documents.</p>
+          <div class="starter-grid">
+            <div class="starter" data-fill="Write a Python function to check if a number is prime."><strong>Code with me</strong><span>Python, JS, SQL & debugging</span></div>
+            <div class="starter" data-fill="List my indexed documents"><strong>Explore RAG Docs</strong><span>Search & summarize PDFs/PPTX</span></div>
+            <div class="starter" data-fill="Create a local note called ideas.md with 3 project ideas"><strong>Approve Actions</strong><span>Notes, browser & Windows apps</span></div>
+            <div class="starter" data-fill="Remember that I prefer concise bullet-point replies"><strong>Local Memory</strong><span>Saved privately in SQLite</span></div>
+          </div>
         </div>`;
-    }
-
-    function appendMessage(role, content, extra = {}) {
-      const welcome = $("chatInner").querySelector(".welcome");
-      if (welcome) welcome.remove();
-
-      const wrap = document.createElement("div");
-      wrap.className = `msg ${role}`;
-      const toolsHtml = (extra.tools || []).map((t) => `<span class="tool-badge">⚙ ${escapeHtml(t)}</span>`).join("");
-
-      wrap.innerHTML = `
-        <div class="msg-meta">${role === "user" ? "You" : "NOVA"}</div>
-        <div class="bubble">${toolsHtml}${escapeHtml(content)}</div>
-      `;
-
-      if (extra.pendingAction) {
-        const a = extra.pendingAction;
-        const card = document.createElement("div");
-        card.className = "action-card";
-        card.innerHTML = `
-          <div><strong>Approval Required:</strong> ${escapeHtml(a.action_type || a.type || "Action")}</div>
-          <div style="margin-top:4px;opacity:0.9;">${escapeHtml(JSON.stringify(a.payload || a.payload_json || {}))}</div>
-          <div class="action-btns">
-            <button class="btn-approve">Approve</button>
-            <button class="btn-deny">Deny</button>
-          </div>`;
-        card.querySelector(".btn-approve").onclick = () => decideAction(a.id, "approved", card);
-        card.querySelector(".btn-deny").onclick = () => decideAction(a.id, "denied", card);
-        wrap.appendChild(card);
-      }
-
-      $("chatInner").appendChild(wrap);
-      $("chatWrap").scrollTop = $("chatWrap").scrollHeight;
-      return wrap;
-    }
-
-    async function decideAction(actionId, decision, cardEl) {
-      cardEl.querySelectorAll("button").forEach((b) => (b.disabled = true));
-      try {
-        const res = await api(`/api/actions/${actionId}/decision`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ decision }),
-        });
-        cardEl.innerHTML = `<strong>${decision === "approved" ? "✅ Approved" : "❌ Denied"}</strong>: ${escapeHtml(res.result || res.status || "Done")}`;
-      } catch (e) {
-        cardEl.innerHTML = `<strong>Error:</strong> ${escapeHtml(e.message)}`;
-      }
-    }
-
-    async function openConversation(id) {
-      state.convId = id;
-      const res = await api(`/api/conversations/${id}/messages`);
-      const msgs = Array.isArray(res) ? res : (res.messages || []);
-      $("chatInner").innerHTML = "";
-      if (!msgs.length) renderWelcome();
-      msgs.forEach((m) => appendMessage(m.role === "user" ? "user" : "assistant", m.content));
-      loadConversations();
-    }
-
-    async function ensureConversation(title) {
-      if (state.convId) return state.convId;
-      const c = await api("/api/conversations", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title: title.slice(0, 42) || "New Chat", model_name: $("modeSelect").value }),
+      $("chatInner").querySelectorAll(".starter").forEach((el) => {
+        el.onclick = () => { $("msgInput").value = el.dataset.fill; $("msgInput").focus(); };
       });
-      state.convId = c.id;
-      loadConversations();
-      return state.convId;
     }
 
-    async function sendMessage(overrideText = null) {
-      if (state.busy) return;
-      const text = (overrideText ?? $("msgInput").value).trim();
-      if (!text) return;
+    function addMsg(role, content, opts = {}) {
+      const w = $("chatInner").querySelector(".welcome"); if (w) w.remove();
+      const el = document.createElement("article");
+      el.className = `msg ${role === "user" ? "user" : "assistant"} ${opts.error ? "error" : ""}`;
+      const r = document.createElement("div"); r.className = "role"; r.textContent = role === "user" ? "You" : `NOVA${opts.model ? " · " + opts.model : ""}`;
+      el.append(r);
+      if (role !== "user" && opts.tools && opts.tools.length) {
+        const tp = document.createElement("div"); tp.className = "tools";
+        for (const t of opts.tools) { const s = document.createElement("span"); s.className = "tool"; s.textContent = t; tp.append(s); }
+        el.append(tp);
+      }
+      const b = document.createElement("div"); b.className = "bubble";
+      if (role === "user" || opts.error) b.textContent = content;
+      else b.innerHTML = renderMd(content);
+      el.append(b);
+      $("chatInner").append(el);
+      $("chatWrap").scrollTop = $("chatWrap").scrollHeight;
+      return { el, b };
+    }
 
-      $("msgInput").value = "";
-      state.busy = true;
-      $("sendBtn").disabled = true;
+    function addActionCard(action) {
+      const card = document.createElement("div"); card.className = "action-card";
+      const t = document.createElement("div"); t.innerHTML = `<strong>Approve ${esc(action.action_type)}?</strong>`;
+      const pre = document.createElement("pre"); pre.textContent = JSON.stringify(action.payload || {}, null, 2);
+      const btns = document.createElement("div"); btns.className = "action-btns";
+      for (const decision of ["approved", "denied"]) {
+        const b = document.createElement("button");
+        b.className = decision === "approved" ? "btn-primary" : "btn-ghost";
+        b.textContent = decision === "approved" ? "Approve" : "Deny";
+        b.onclick = async () => {
+          const res = await api(`/api/actions/${action.id}/decision`, { method: "POST", body: JSON.stringify({ decision }) });
+          t.textContent = res.status === "executed" ? "Approved & executed." : (res.status === "failed" ? `Failed: ${res.error}` : "Denied.");
+          btns.remove(); loadMemories();
+        };
+        btns.append(b);
+      }
+      card.append(t, pre, btns);
+      $("chatInner").append(card);
+      $("chatWrap").scrollTop = $("chatWrap").scrollHeight;
+    }
 
-      let thinkingEl = null;
+    async function refreshHealth() {
+      const h = await api("/api/health");
+      const ok = !!h.standalone_available || !!h.custom_available || !!h.ollama_connected;
+      $("dotEngine").classList.toggle("ok", ok);
+      $("txtEngine").textContent = h.standalone_available ? "4B Standalone" : (h.custom_available ? "NOVA Custom" : (h.ollama_connected ? "Ollama" : "Offline"));
+      $("dotRag").classList.toggle("ok", !!h.rag_connected);
+      $("txtRag").textContent = h.rag_connected ? `RAG (${h.rag_doc_count})` : "RAG Off";
+      const oSel = $("ollamaModelSelect");
+      oSel.innerHTML = (h.ollama_models || []).map((m) => `<option value="${m}">${m}</option>`).join("") || `<option value="">No model</option>`;
+    }
+
+    async function loadConvs() {
+      const list = await api("/api/conversations");
+      const el = $("convList"); el.replaceChildren();
+      for (const c of list) {
+        const row = document.createElement("div"); row.className = `conv-item ${c.id === state.convId ? "active" : ""}`;
+        const title = document.createElement("span"); title.className = "conv-title"; title.textContent = c.title || "New Chat";
+        row.onclick = () => openConv(c.id);
+        const del = document.createElement("button"); del.className = "del-btn"; del.textContent = "×";
+        del.onclick = async (e) => { e.stopPropagation(); await api(`/api/conversations/${c.id}`, { method: "DELETE" }); if (state.convId === c.id) { state.convId = null; showWelcome(); } loadConvs(); };
+        row.append(title, del); el.append(row);
+      }
+    }
+
+    async function openConv(id) {
+      state.convId = id;
+      const [msgs, acts] = await Promise.all([api(`/api/conversations/${id}/messages`), api(`/api/conversations/${id}/actions`)]);
+      $("chatInner").replaceChildren();
+      if (!msgs.length) showWelcome();
+      for (const m of msgs) addMsg(m.role, m.content);
+      for (const a of acts) if (a.status === "pending") addActionCard(a);
+      loadConvs();
+    }
+
+    async function loadDocs() {
+      const el = $("docList");
       try {
-        const convId = await ensureConversation(text);
-        appendMessage("user", text);
-        thinkingEl = appendMessage("assistant", "Thinking...");
+        const docs = await api("/api/rag/documents"); el.replaceChildren();
+        if (!docs.length) { el.innerHTML = '<span style="color:var(--muted);font-size:11.5px;">No docs indexed yet.</span>'; return; }
+        for (const d of docs) {
+          const r = document.createElement("div"); r.className = "doc-row";
+          const n = document.createElement("span"); n.className = "doc-name"; n.textContent = d.filename;
+          const b = document.createElement("button"); b.className = "mini-btn"; b.textContent = "Summary";
+          b.onclick = async () => {
+            addMsg("user", `Summarize ${d.filename}`);
+            setBusy(true); const t = addMsg("assistant", "Reading & summarizing…");
+            try { const res = await api(`/api/rag/summarize/${d.id}`, { method: "POST" }); t.b.innerHTML = renderMd(res.summary || ""); }
+            catch (e) { t.el.classList.add("error"); t.b.textContent = e.message; }
+            finally { setBusy(false); }
+          };
+          r.append(n, b); el.append(r);
+        }
+      } catch { el.innerHTML = '<span style="color:var(--muted);font-size:11.5px;">RAG offline (port 8001)</span>'; }
+    }
 
-        const res = await api(`/api/conversations/${convId}/chat`, {
+    async function loadMemories() {
+      const mems = await api("/api/memories"); const el = $("memList"); el.replaceChildren();
+      if (!mems.length) { el.textContent = "No memories yet."; return; }
+      for (const m of mems) { const d = document.createElement("div"); d.innerHTML = `<strong style="color:var(--text)">${esc(m.key)}:</strong> ${esc(m.value)}`; el.append(d); }
+    }
+
+    $("modeSelect").onchange = () => {
+      $("ollamaModelSelect").style.display = $("modeSelect").value === "nova-ollama" ? "inline-block" : "none";
+    };
+    $("newChatBtn").onclick = async () => {
+      const c = await api("/api/conversations", { method: "POST", body: JSON.stringify({ title: "New Chat" }) });
+      await openConv(c.id);
+    };
+    $("uploadBtn").onclick = () => $("fileInput").click();
+    $("fileInput").onchange = async (e) => {
+      const f = e.target.files[0]; if (!f) return; e.target.value = "";
+      const fd = new FormData(); fd.append("file", f);
+      const t = addMsg("assistant", `Indexing "${f.name}"…`);
+      try { const r = await api("/api/rag/upload", { method: "POST", body: fd }); t.b.innerHTML = renderMd(`Indexed **${r.filename}** (${r.chunk_count} chunks).`); loadDocs(); refreshHealth(); }
+      catch (err) { t.el.classList.add("error"); t.b.textContent = err.message; }
+    };
+    $("ttsBtn").onclick = () => { state.tts = !state.tts; $("ttsBtn").classList.toggle("active", state.tts); };
+    $("micBtn").onclick = () => {
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SR) return alert("Use your Wispr Flow hotkey directly in the message box!");
+      if (state.rec) { state.rec.stop(); return; }
+      const r = new SR(); r.lang = "en-US"; state.rec = r; $("micBtn").classList.add("active");
+      r.onresult = (ev) => { $("msgInput").value += ev.results[0][0].transcript; };
+      r.onend = () => { $("micBtn").classList.remove("active"); state.rec = null; };
+      r.start();
+    };
+
+    $("chatForm").onsubmit = async (e) => {
+      e.preventDefault();
+      const text = $("msgInput").value.trim();
+      if (!text || state.busy) return;
+      if (!state.convId) {
+        const c = await api("/api/conversations", { method: "POST", body: JSON.stringify({ title: text.slice(0, 32) }) });
+        state.convId = c.id;
+      }
+      $("msgInput").value = "";
+      spawnRipple();
+      addMsg("user", text);
+      setBusy(true);
+      const pendingBubble = addMsg("assistant", "Thinking…");
+      try {
+        const res = await api(`/api/conversations/${state.convId}/chat`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             content: text,
             mode: $("modeSelect").value,
-            ollama_model: $("ollamaModelSelect").value || undefined,
-          }),
+            ollama_model: $("ollamaModelSelect").value || null
+          })
         });
-
-        thinkingEl.remove();
-        thinkingEl = null;
-
-        const reply = res.reply || res.assistant_message?.content || res.content || res.response || "Done.";
-        appendMessage("assistant", reply, {
-          tools: res.tools_used || [],
-          pendingAction: res.pending_action || null,
-        });
-
+        const reply = res.message?.content || res.reply || "Done.";
+        pendingBubble.el.remove();
+        addMsg("assistant", reply, { tools: res.tools_used || [], model: res.model });
+        if (res.pending_action) addActionCard(res.pending_action);
         if (state.tts && "speechSynthesis" in window) {
           window.speechSynthesis.cancel();
-          window.speechSynthesis.speak(new SpeechSynthesisUtterance(reply));
+          window.speechSynthesis.speak(new SpeechSynthesisUtterance(reply.replace(/[*`#]/g, "").slice(0, 500)));
         }
-      } catch (e) {
-        if (thinkingEl) thinkingEl.remove();
-        appendMessage("assistant", `Error: ${e.message}`);
-      } finally {
-        state.busy = false;
-        $("sendBtn").disabled = false;
-        $("msgInput").focus();
-      }
-    }
-    $("uploadBtn").onclick = () => $("fileInput").click();
-    $("fileInput").onchange = async (e) => {
-      const file = e.target.files[0];
-      if (!file) return;
-      const fd = new FormData();
-      fd.append("file", file);
-      const notice = appendMessage("assistant", `Indexing "${file.name}" into local RAG...`);
-      try {
-        const res = await api("/api/rag/upload", { method: "POST", body: fd });
-        notice.querySelector(".bubble").textContent = `Indexed "${file.name}" (${res.chunks_indexed || res.chunk_count || "ready"} chunks).`;
-        loadDocuments();
-        refreshHealth();
+        await Promise.all([loadConvs(), loadMemories()]);
       } catch (err) {
-        notice.querySelector(".bubble").textContent = `Upload failed: ${err.message}`;
+        pendingBubble.el.classList.add("error");
+        pendingBubble.b.textContent = `Error: ${err.message}`;
+      } finally {
+        setBusy(false); $("msgInput").focus();
       }
-      e.target.value = "";
     };
+    $("msgInput").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("chatForm").requestSubmit(); } });
 
-    $("micBtn").onclick = () => {
-      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-      if (!SR) return alert("Browser voice not supported here—focus the box and use your Wispr Flow hotkey!");
-      const rec = new SR();
-      rec.lang = "en-US";
-      $("micBtn").classList.add("active");
-      rec.onresult = (ev) => { $("msgInput").value += ev.results[0][0].transcript; $("msgInput").focus(); };
-      rec.onend = () => $("micBtn").classList.remove("active");
-      rec.start();
-    };
-
-    $("ttsBtn").onclick = () => {
-      state.tts = !state.tts;
-      $("ttsBtn").classList.toggle("active", state.tts);
-    };
-
-    $("newChatBtn").onclick = () => { state.convId = null; renderWelcome(); loadConversations(); $("msgInput").focus(); };
-    $("sendBtn").onclick = () => sendMessage();
-    $("msgInput").addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMessage(); }
-    });
-    document.querySelectorAll(".chip").forEach((c) => {
-      c.onclick = () => { $("msgInput").value = c.dataset.fill; $("msgInput").focus(); };
-    });
-
-    refreshHealth();
-    loadConversations();
-    loadDocuments();
-    $("msgInput").focus();
+    async function init() {
+      showWelcome();
+      await Promise.all([refreshHealth(), loadConvs(), loadDocs(), loadMemories()]);
+    }
+    init().catch((e) => addMsg("assistant", e.message, { error: true }));
   </script>
 </body>
-
 </html>

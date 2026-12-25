@@ -8,6 +8,7 @@ __pycache__/
 # Model checkpoints
 checkpoints/*
 !checkpoints/.gitkeep
+models/*.gguf
 
 # Training outputs
 results/graphs/

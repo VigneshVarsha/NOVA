@@ -15,6 +15,8 @@ from pydantic import BaseModel, Field
 from runtime.db import NovaDB
 from runtime.db.nova_db import ROOT_DIR
 from runtime.web.agent_engine import FALLBACK_MODEL, PRIMARY_MODEL, NovaAgentEngine
+from runtime.web.custom_nova_engine import NovaCustomChatEngine
+from runtime.web.gguf_engine import NovaGGUFEngine
 from runtime.web.inference import NovaInference
 from runtime.web.ollama_engine import NovaOllamaEngine
 from runtime.web.tools import RAG_BASE_URL, execute_system_action
@@ -34,7 +36,7 @@ class ConversationRequest(BaseModel):
 
 class ChatRequest(BaseModel):
     content: str = Field(min_length=1)
-    mode: Literal["nova-ollama", "nova-agent", "nova-micro"] = "nova-ollama"
+    mode: Literal["nova-standalone", "nova-custom", "nova-ollama", "nova-agent", "nova-micro"] = "nova-standalone"
     ollama_model: str | None = None
     max_new_tokens: int = Field(default=80, ge=0, le=512)
     temperature: float = Field(default=0.8, ge=0, le=5)
@@ -66,6 +68,7 @@ def create_app(
     inference: Any | None = None,
     agent_engine: Any | None = None,
     ollama_engine: Any | None = None,
+    gguf_engine: Any | None = None,
     notes_dir: str | Path | None = None,
     workspace_dir: str | Path | None = None,
     rag_base_url: str = RAG_BASE_URL,
@@ -82,6 +85,8 @@ def create_app(
             application.state.agent_engine = NovaAgentEngine()
         if application.state.ollama_engine is None:
             application.state.ollama_engine = NovaOllamaEngine(rag_base_url=rag_base_url)
+        if application.state.gguf_engine is None:
+            application.state.gguf_engine = NovaGGUFEngine(rag_base_url=rag_base_url)
         yield
 
     application = FastAPI(title="NOVA PC 2.0", lifespan=lifespan)
@@ -89,6 +94,8 @@ def create_app(
     application.state.inference = inference
     application.state.agent_engine = agent_engine
     application.state.ollama_engine = ollama_engine or NovaOllamaEngine(rag_base_url=rag_base_url)
+    application.state.gguf_engine = gguf_engine or NovaGGUFEngine(rag_base_url=rag_base_url)
+    application.state.custom_engine = NovaCustomChatEngine()
     application.state.notes_dir = resolved_notes_dir
     application.state.workspace_dir = resolved_workspace_dir
     application.state.rag_base_url = rag_base_url.rstrip("/")
@@ -101,6 +108,8 @@ def create_app(
     def health() -> dict:
         engine = application.state.inference
         oll = application.state.ollama_engine
+        gguf = application.state.gguf_engine
+        custom = application.state.custom_engine
         vocab_size = engine.vocab_size if engine is not None else 4096
         ollama_models = oll.list_models() if oll is not None else []
         rag_connected, rag_doc_count = _check_rag_health(application.state.rag_base_url)
@@ -110,6 +119,10 @@ def create_app(
                 if engine is not None and hasattr(engine, "model_name")
                 else MODEL_LABEL
             ),
+            "standalone_available": bool(gguf is not None and gguf.is_available()),
+            "standalone_model": gguf.model_label() if gguf is not None else None,
+            "custom_available": bool(custom is not None and custom.is_available()),
+            "custom_model": custom.model_label() if custom is not None else None,
             "ollama_label": OLLAMA_LABEL,
             "ollama_connected": bool(ollama_models),
             "ollama_models": ollama_models,
@@ -278,6 +291,30 @@ def create_app(
                 conversation_id=conv_id,
             )
             reply = "I can save that note to local memory. Please approve or deny below."
+        elif request.mode == "nova-custom":
+            custom = application.state.custom_engine
+            if custom is None or not custom.is_available():
+                raise HTTPException(status_code=503, detail="Custom NOVA-Mini SFT checkpoint not available")
+            c_res = custom.generate_reply(
+                content,
+                max_new_tokens=max(request.max_new_tokens, 160),
+                temperature=0.55,
+                top_k=32,
+            )
+            reply = c_res["reply"]
+            used_model = c_res["model"]
+        elif request.mode == "nova-standalone":
+            gguf = application.state.gguf_engine
+            if gguf is None:
+                raise HTTPException(status_code=503, detail="Standalone GGUF engine is not available")
+            try:
+                gguf_result = gguf.run(database, conv_id)
+            except Exception as exc:
+                raise HTTPException(status_code=502, detail=str(exc)) from exc
+            reply = gguf_result["reply"]
+            tools_used = list(gguf_result.get("tools_used") or [])
+            action = gguf_result.get("pending_action")
+            used_model = gguf_result.get("model", "gguf-standalone")
         elif request.mode == "nova-ollama":
             oll = application.state.ollama_engine
             if oll is None:
