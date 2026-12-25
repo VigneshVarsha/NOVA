@@ -33,7 +33,7 @@ D:\ProgrammingCourse\PROJECT_NOVA\.venv\Scripts\python.exe -m pip install fastap
 D:\ProgrammingCourse\PROJECT_NOVA\.venv\Scripts\python.exe -m uvicorn runtime.web.server:app --host 127.0.0.1 --port 8000
 ```
 
-Open `http://127.0.0.1:8000`. The app uses `export/nova_micro_int8.onnx` and `export/nova_bpe_4k.json` locally; proposed `/note <text>` actions are saved to local memory only after approval.
+Open `http://127.0.0.1:8000`. The default Ollama agent uses the local model and can search saved messages across previous conversations; recent messages from the active conversation are included automatically. Uploaded RAG documents can be removed from the sidebar after confirmation. The app also offers per-reply read-aloud, voice input, file upload, a fixed desktop chat-history sidebar, a mobile navigation drawer, and a browser-persisted light/dark theme. The optional NOVA-Micro mode uses `export/nova_micro_int8.onnx` and `export/nova_bpe_4k.json` locally; it remains experimental and is trained for story continuation, not general assistant answers.
 
 ## Android Studio Integration (`runtime/android/`)
 

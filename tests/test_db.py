@@ -39,3 +39,43 @@ def test_conversations_memories_and_action_status(tmp_path) -> None:
     assert action["status"] == "pending"
     assert database.update_action_status(action["id"], "approved") is True
     assert database.get_action_logs("chat-2")[0]["status"] == "approved"
+
+
+def test_search_chat_history_finds_prior_conversation_messages(tmp_path) -> None:
+    database = NovaDB(tmp_path / "nova.db")
+    database.create_conversation("earlier", "Migration planning")
+    database.create_conversation("current", "Follow-up")
+    database.add_message(
+        "earlier", "user", "The database migration deadline is March 15."
+    )
+    database.add_message(
+        "earlier", "assistant", "We agreed to complete testing before March 15."
+    )
+    database.add_message("current", "user", "What deadline did we discuss for migration?")
+
+    results = database.search_chat_history(
+        "What deadline did we discuss for migration?",
+        limit=3,
+        active_conversation_id="current",
+    )
+
+    assert results[0]["conversation_id"] == "earlier"
+    assert results[0]["title"] == "Migration planning"
+    assert "deadline is March 15" in results[0]["content"]
+    assert database.search_chat_history("what did we do", limit=3) == []
+
+
+def test_search_chat_history_can_retrieve_older_turns_in_active_chat(tmp_path) -> None:
+    database = NovaDB(tmp_path / "nova.db")
+    database.create_conversation("chat", "Long conversation")
+    database.add_message("chat", "user", "The project nickname is Bluebird.")
+    for turn in range(20):
+        database.add_message("chat", "user", f"Recent unrelated turn {turn}.")
+
+    results = database.search_chat_history(
+        "What was the project nickname?",
+        active_conversation_id="chat",
+    )
+
+    assert len(results) == 1
+    assert "Bluebird" in results[0]["content"]

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -10,6 +11,12 @@ from typing import Iterator
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
 DEFAULT_DB_PATH = ROOT_DIR / "runtime" / "db" / "nova.db"
+CHAT_SEARCH_STOP_WORDS = {
+    "about", "after", "again", "and", "are", "did", "do", "for", "from",
+    "have", "how", "into", "last", "that", "the", "then", "this", "was",
+    "we", "what", "when", "where", "which", "who", "with", "would", "you",
+    "your",
+}
 
 
 def _now() -> str:
@@ -149,6 +156,58 @@ class NovaDB:
             rows = connection.execute(
                 "SELECT * FROM messages WHERE conversation_id = ? ORDER BY id",
                 (conversation_id,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def search_chat_history(
+        self,
+        query: str,
+        limit: int = 5,
+        active_conversation_id: str | None = None,
+    ) -> list[dict]:
+        """Search older turns from the active conversation and prior chats."""
+        terms = list(
+            dict.fromkeys(
+                term.lower()
+                for term in re.findall(r"[\w'-]{2,}", query)
+                if term.lower() not in CHAT_SEARCH_STOP_WORDS
+            )
+        )[:8]
+        if not terms:
+            return []
+
+        patterns = [f"%{term}%" for term in terms]
+        score = " + ".join(
+            "CASE WHEN LOWER(m.content) LIKE ? THEN 1 ELSE 0 END" for _ in terms
+        )
+        matches = " OR ".join("LOWER(m.content) LIKE ?" for _ in terms)
+        where = f"({matches})"
+        parameters: list[str | int] = [*patterns, *patterns]
+        if active_conversation_id is not None:
+            where += """
+                AND (
+                    m.conversation_id != ?
+                    OR m.id NOT IN (
+                        SELECT id FROM messages
+                        WHERE conversation_id = ?
+                        ORDER BY id DESC LIMIT 20
+                    )
+                )
+            """
+            parameters.extend([active_conversation_id, active_conversation_id])
+        parameters.append(max(1, min(int(limit), 10)))
+        with self._connection() as connection:
+            rows = connection.execute(
+                f"""
+                SELECT m.id, m.conversation_id, c.title, m.role, m.content,
+                       m.created_at, ({score}) AS match_score
+                FROM messages AS m
+                JOIN conversations AS c ON c.id = m.conversation_id
+                WHERE {where}
+                ORDER BY match_score DESC, m.created_at DESC, m.id DESC
+                LIMIT ?
+                """,
+                parameters,
             ).fetchall()
         return [dict(row) for row in rows]
 

@@ -6,21 +6,25 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal
 
+import httpx
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
 from runtime.db import NovaDB
 from runtime.db.nova_db import ROOT_DIR
 from runtime.web.agent_engine import FALLBACK_MODEL, PRIMARY_MODEL, NovaAgentEngine
 from runtime.web.inference import NovaInference
-from runtime.web.tools import execute_system_action
+from runtime.web.ollama_engine import NovaOllamaEngine
+from runtime.web.tools import RAG_BASE_URL, execute_system_action
+from runtime.web.voice_stt import transcribe_wav_bytes
 
 load_dotenv()
 
-MODEL_LABEL = "NOVA-Micro INT8 • Local ONNX"
-AGENT_LABEL = "NOVA Agent • Gemini API"
+MODEL_LABEL = "NOVA-Micro INT8 • Experimental ONNX"
+AGENT_LABEL = "NOVA Cloud • Gemini"
+OLLAMA_LABEL = "NOVA Local • Ollama"
 STATIC_INDEX = Path(__file__).resolve().parent / "static" / "index.html"
 
 
@@ -30,7 +34,8 @@ class ConversationRequest(BaseModel):
 
 class ChatRequest(BaseModel):
     content: str = Field(min_length=1)
-    mode: Literal["nova-agent", "nova-micro"] = "nova-micro"
+    mode: Literal["nova-ollama", "nova-agent", "nova-micro"] = "nova-ollama"
+    ollama_model: str | None = None
     max_new_tokens: int = Field(default=80, ge=0, le=512)
     temperature: float = Field(default=0.8, ge=0, le=5)
     top_k: int = Field(default=40, ge=0, le=4096)
@@ -45,14 +50,29 @@ class MemoryRequest(BaseModel):
     value: str
 
 
+def _check_rag_health(rag_base_url: str) -> tuple[bool, int]:
+    try:
+        with httpx.Client(timeout=2.0) as client:
+            resp = client.get(f"{rag_base_url.rstrip('/')}/api/rag/health")
+            resp.raise_for_status()
+            data = resp.json()
+            return True, int(data.get("doc_count", 0))
+    except Exception:
+        return False, 0
+
+
 def create_app(
     db_path: str | Path | None = None,
     inference: Any | None = None,
     agent_engine: Any | None = None,
+    ollama_engine: Any | None = None,
     notes_dir: str | Path | None = None,
+    workspace_dir: str | Path | None = None,
+    rag_base_url: str = RAG_BASE_URL,
 ) -> FastAPI:
     database = NovaDB(db_path or ROOT_DIR / "runtime" / "db" / "nova.db")
     resolved_notes_dir = Path(notes_dir) if notes_dir is not None else None
+    resolved_workspace_dir = Path(workspace_dir) if workspace_dir is not None else None
 
     @asynccontextmanager
     async def lifespan(application: FastAPI):
@@ -60,13 +80,18 @@ def create_app(
             application.state.inference = NovaInference()
         if application.state.agent_engine is None:
             application.state.agent_engine = NovaAgentEngine()
+        if application.state.ollama_engine is None:
+            application.state.ollama_engine = NovaOllamaEngine(rag_base_url=rag_base_url)
         yield
 
-    application = FastAPI(title="NOVA Local Agent", lifespan=lifespan)
+    application = FastAPI(title="NOVA PC 2.0", lifespan=lifespan)
     application.state.db = database
     application.state.inference = inference
     application.state.agent_engine = agent_engine
+    application.state.ollama_engine = ollama_engine or NovaOllamaEngine(rag_base_url=rag_base_url)
     application.state.notes_dir = resolved_notes_dir
+    application.state.workspace_dir = resolved_workspace_dir
+    application.state.rag_base_url = rag_base_url.rstrip("/")
 
     @application.get("/")
     def index() -> FileResponse:
@@ -75,24 +100,133 @@ def create_app(
     @application.get("/api/health")
     def health() -> dict:
         engine = application.state.inference
+        oll = application.state.ollama_engine
         vocab_size = engine.vocab_size if engine is not None else 4096
-        gemini_ok = bool(os.getenv("GEMINI_API_KEY", "").strip())
-        tavily_ok = bool(os.getenv("TAVILY_API_KEY", "").strip())
+        ollama_models = oll.list_models() if oll is not None else []
+        rag_connected, rag_doc_count = _check_rag_health(application.state.rag_base_url)
         return {
             "model_name": (
                 f"{engine.model_name} • Local ONNX"
                 if engine is not None and hasattr(engine, "model_name")
                 else MODEL_LABEL
             ),
+            "ollama_label": OLLAMA_LABEL,
+            "ollama_connected": bool(ollama_models),
+            "ollama_models": ollama_models,
+            "rag_connected": rag_connected,
+            "rag_doc_count": rag_doc_count,
             "agent_name": AGENT_LABEL,
             "agent_primary_model": PRIMARY_MODEL,
             "agent_fallback_model": FALLBACK_MODEL,
-            "gemini_configured": gemini_ok,
-            "tavily_configured": tavily_ok,
+            "gemini_configured": bool(os.getenv("GEMINI_API_KEY", "").strip()),
+            "tavily_configured": bool(os.getenv("TAVILY_API_KEY", "").strip()),
             "vocab_size": vocab_size,
             "db_path": str(database.db_path.resolve()),
             "status": "ok",
         }
+
+    @application.get("/api/ollama/models")
+    def ollama_models() -> dict:
+        oll = application.state.ollama_engine
+        models = oll.list_models() if oll is not None else []
+        return {
+            "connected": bool(models),
+            "models": models,
+            "default_model": models[0] if models else None,
+        }
+
+    @application.get("/api/voice/status")
+    def voice_status() -> dict:
+        return {"wispr_configured": bool(os.getenv("WISPR_FLOW_API_KEY", "").strip())}
+
+    @application.post("/api/voice/transcribe")
+    async def voice_transcribe(file: UploadFile = File(...)) -> dict:
+        wav_bytes = await file.read()
+        result = transcribe_wav_bytes(wav_bytes)
+        if not result["ok"]:
+            raise HTTPException(status_code=503, detail=result["error"])
+        return result
+
+    @application.get("/api/rag/documents")
+    def rag_documents() -> list[dict]:
+        try:
+            with httpx.Client(timeout=4.0) as client:
+                resp = client.get(f"{application.state.rag_base_url}/api/rag/documents")
+                resp.raise_for_status()
+                return resp.json()
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail=f"RAG Agent unavailable: {exc}") from exc
+
+    @application.delete("/api/rag/documents/{doc_id}")
+    def rag_delete_document(doc_id: str) -> dict:
+        try:
+            with httpx.Client(timeout=30.0) as client:
+                resp = client.delete(
+                    f"{application.state.rag_base_url}/api/rag/documents/{doc_id}"
+                )
+                if resp.status_code == 404:
+                    raise HTTPException(status_code=404, detail="Document not found")
+                resp.raise_for_status()
+                return resp.json()
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail=f"RAG delete failed: {exc}") from exc
+
+    @application.post("/api/rag/upload", status_code=201)
+    async def rag_upload(file: UploadFile = File(...)) -> dict:
+        raw = await file.read()
+        filename = file.filename or "upload.txt"
+        content_type = file.content_type or "application/octet-stream"
+        try:
+            async with httpx.AsyncClient(timeout=120.0) as client:
+                resp = await client.post(
+                    f"{application.state.rag_base_url}/api/rag/ingest",
+                    files={"file": (filename, raw, content_type)},
+                )
+                if resp.status_code >= 400:
+                    detail = resp.text
+                    try:
+                        detail = resp.json().get("detail", detail)
+                    except Exception:
+                        pass
+                    raise HTTPException(status_code=resp.status_code, detail=detail)
+                return resp.json()
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail=f"RAG upload failed: {exc}") from exc
+
+    @application.get("/api/rag/files/{filename}")
+    def rag_download(filename: str) -> Response:
+        safe = Path(filename).name
+        try:
+            with httpx.Client(timeout=30.0) as client:
+                resp = client.get(f"{application.state.rag_base_url}/api/rag/files/{safe}")
+                if resp.status_code == 404:
+                    raise HTTPException(status_code=404, detail="File not found")
+                resp.raise_for_status()
+                return Response(
+                    content=resp.content,
+                    media_type="application/octet-stream",
+                    headers={"Content-Disposition": f'attachment; filename="{safe}"'},
+                )
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail=f"RAG download failed: {exc}") from exc
+
+    @application.post("/api/rag/summarize/{doc_id}")
+    def rag_summarize(doc_id: str) -> dict:
+        try:
+            with httpx.Client(timeout=120.0) as client:
+                resp = client.post(
+                    f"{application.state.rag_base_url}/api/rag/summarize/{doc_id}"
+                )
+                resp.raise_for_status()
+                return resp.json()
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail=f"RAG summarize failed: {exc}") from exc
 
     @application.get("/api/conversations")
     def list_conversations() -> list[dict]:
@@ -101,7 +235,7 @@ def create_app(
     @application.post("/api/conversations", status_code=201)
     def create_conversation(request: ConversationRequest) -> dict:
         return database.create_conversation(
-            str(uuid.uuid4()), request.title.strip() or "New Chat", MODEL_LABEL
+            str(uuid.uuid4()), request.title.strip() or "New Chat", OLLAMA_LABEL
         )
 
     @application.delete("/api/conversations/{conv_id}")
@@ -144,10 +278,22 @@ def create_app(
                 conversation_id=conv_id,
             )
             reply = "I can save that note to local memory. Please approve or deny below."
+        elif request.mode == "nova-ollama":
+            oll = application.state.ollama_engine
+            if oll is None:
+                raise HTTPException(status_code=503, detail="Ollama engine is not available")
+            try:
+                oll_result = oll.run(database, conv_id, model=request.ollama_model)
+            except Exception as exc:
+                raise HTTPException(status_code=502, detail=str(exc)) from exc
+            reply = oll_result["reply"]
+            tools_used = list(oll_result.get("tools_used") or [])
+            action = oll_result.get("pending_action")
+            used_model = oll_result.get("model", "ollama")
         elif request.mode == "nova-agent":
             agent = application.state.agent_engine
             if agent is None:
-                raise HTTPException(status_code=503, detail="NOVA Agent is not available")
+                raise HTTPException(status_code=503, detail="NOVA Cloud Agent is not available")
             try:
                 agent_result = agent.run(database, conv_id)
             except Exception as exc:
@@ -164,7 +310,7 @@ def create_app(
             )
             engine = application.state.inference
             if engine is None:
-                raise HTTPException(status_code=503, detail="Local inference is not available")
+                raise HTTPException(status_code=503, detail="Local ONNX inference is not available")
             reply = engine.generate(
                 prompt,
                 max_new_tokens=request.max_new_tokens,
@@ -189,11 +335,7 @@ def create_app(
         if request.decision not in {"approved", "denied"}:
             raise HTTPException(status_code=422, detail="Decision must be approved or denied")
         action = next(
-            (
-                item
-                for item in database.get_action_logs()
-                if item["id"] == action_id
-            ),
+            (item for item in database.get_action_logs() if item["id"] == action_id),
             None,
         )
         if action is None:
@@ -211,6 +353,8 @@ def create_app(
                 payload=action["payload"],
                 db=database,
                 notes_dir=application.state.notes_dir,
+                workspace_dir=application.state.workspace_dir,
+                rag_base_url=application.state.rag_base_url,
             )
         except Exception as exc:
             database.update_action_status(action_id, "failed")

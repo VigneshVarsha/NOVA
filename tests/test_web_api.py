@@ -24,7 +24,7 @@ def test_chat_health_and_approved_note_action(tmp_path) -> None:
 
         response = client.post(
             f"/api/conversations/{conversation_id}/chat",
-            json={"content": "hello NOVA"},
+            json={"content": "hello NOVA", "mode": "nova-micro"},
         )
         assert response.status_code == 200
         assert response.json()["message"]["content"] == "Hello from local NOVA."
@@ -44,6 +44,7 @@ def test_chat_health_and_approved_note_action(tmp_path) -> None:
             json={"decision": "approved"},
         )
         assert decision.status_code == 200
+        assert decision.json()["status"] == "executed"
         memories = client.get("/api/memories").json()
         assert len(memories) == 1
         assert memories[0]["value"] == "remember to stretch"
