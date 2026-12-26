@@ -195,3 +195,17 @@ def test_rag_document_delete_proxy(tmp_path: Path) -> None:
     mock_client.delete.assert_called_once_with(
         "http://127.0.0.1:8001/api/rag/documents/doc-123"
     )
+
+
+def test_fusion_local_action_regex_catches_rag_prompts() -> None:
+    from runtime.web.server import NovaFusionEngine
+
+    rx = NovaFusionEngine.LOCAL_ACTION_RE
+    for text in (
+        "Search my documents for the deadline",
+        "what's in my uploaded files?",
+        "summarise this pdf",
+        "summarize the document",
+        "open https://github.com",
+    ):
+        assert rx.search(text) is not None, f"Should match local/RAG route: {text!r}"

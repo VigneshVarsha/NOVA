@@ -46,7 +46,11 @@ def _build_tool_declarations() -> list[types.FunctionDeclaration]:
         ),
         types.FunctionDeclaration(
             name="save_memory",
-            description="Save a helpful user preference or fact into local NOVA memory.",
+            description=(
+                "Save a personal fact or preference about the USER into local NOVA memory. "
+                "Only call when the user explicitly asks you to remember something about them. "
+                "Never call for programming variables, math, or code."
+            ),
             parameters=types.Schema(
                 type=types.Type.OBJECT,
                 properties={
@@ -57,10 +61,64 @@ def _build_tool_declarations() -> list[types.FunctionDeclaration]:
             ),
         ),
         types.FunctionDeclaration(
+            name="search_my_documents",
+            description="Search the user's indexed local PDF/DOCX/PPTX/TXT documents via the RAG Agent.",
+            parameters=types.Schema(
+                type=types.Type.OBJECT,
+                properties={
+                    "query": types.Schema(type=types.Type.STRING, description="Search query"),
+                    "top_k": types.Schema(type=types.Type.INTEGER, description="Number of passages (default 5)"),
+                },
+                required=["query"],
+            ),
+        ),
+        types.FunctionDeclaration(
+            name="list_my_documents",
+            description="List all documents currently indexed in the local RAG Agent.",
+            parameters=types.Schema(type=types.Type.OBJECT, properties={}),
+        ),
+        types.FunctionDeclaration(
+            name="summarize_document",
+            description="Summarize an indexed document in the local RAG Agent by doc_id.",
+            parameters=types.Schema(
+                type=types.Type.OBJECT,
+                properties={
+                    "doc_id": types.Schema(type=types.Type.STRING, description="Document ID from list_my_documents"),
+                },
+                required=["doc_id"],
+            ),
+        ),
+        types.FunctionDeclaration(
+            name="generate_document",
+            description="Propose generating a downloadable .pdf, .docx, or .pptx file via RAG Agent. Requires user approval.",
+            parameters=types.Schema(
+                type=types.Type.OBJECT,
+                properties={
+                    "format": types.Schema(type=types.Type.STRING, description="pdf, docx, or pptx"),
+                    "topic": types.Schema(type=types.Type.STRING, description="Topic or document title"),
+                    "doc_id": types.Schema(type=types.Type.STRING, description="Optional source doc_id"),
+                },
+                required=["format", "topic"],
+            ),
+        ),
+        types.FunctionDeclaration(
+            name="move_workspace_file",
+            description="Propose moving a file strictly inside PROJECT_NOVA/workspace/. Requires user approval.",
+            parameters=types.Schema(
+                type=types.Type.OBJECT,
+                properties={
+                    "source_name": types.Schema(type=types.Type.STRING, description="Relative filename inside workspace/"),
+                    "dest_folder": types.Schema(type=types.Type.STRING, description="Relative destination folder"),
+                },
+                required=["source_name", "dest_folder"],
+            ),
+        ),
+        types.FunctionDeclaration(
             name="create_local_note",
             description=(
-                "Propose creating a local .txt or .md note inside PROJECT_NOVA/notes/. "
-                "Requires explicit user approval before writing."
+                "Propose creating a .txt or .md NOTE FILE on disk in PROJECT_NOVA/notes/. "
+                "Requires user approval. Only call when the user explicitly asks to create or save a file/note. "
+                "Never call for storing a value in a programming variable or writing code."
             ),
             parameters=types.Schema(
                 type=types.Type.OBJECT,
@@ -150,9 +208,14 @@ class NovaAgentEngine:
             "You are NOVA, a personal local-first AI assistant created and built by Devarakonda Vignesh Varsha. "
             "If anyone asks who built or created you, always credit Devarakonda Vignesh Varsha—never say you were created by Google, xAI, or Alibaba.\n"
             "Use clean Markdown when helpful (bold, bullet lists, code blocks, clickable links).\n"
-            "You have read-only tools (web_search, get_current_datetime, get_memories, save_memory) "
-            "and system action tools (create_local_note, open_url, open_app) which always require user approval.\n"
-            "Never claim a system action has already happened—propose it and ask the user to Approve or Deny.\n\n"
+            "You have read-only tools (web_search, search_my_documents, list_my_documents, summarize_document, "
+            "get_current_datetime, get_memories, save_memory) "
+            "and system action tools (create_local_note, open_url, open_app, generate_document, move_workspace_file) "
+            "which always require user approval.\n"
+            "Never claim a system action has already happened—propose it and ask the user to Approve or Deny.\n"
+            "System-action tools touch the real filesystem, browser, or apps—only call them when explicitly asked "
+            "to touch a file/app/URL. Coding or math prompts that mention 'save' or 'store' (e.g. 'save the sum in "
+            "a third variable') are NOT system actions; answer directly in Markdown.\n\n"
             f"Current local memories:\n{mem_lines}"
         )
 
@@ -290,4 +353,25 @@ class NovaAgentEngine:
             "tools_used": tools_used,
             "pending_action": pending_action,
             "model": used_model,
+        }
+
+    def run_stream(self, db: NovaDB, conversation_id: str, max_tool_rounds: int = 4):
+        """Stream Gemini replies using the same SSE event format as NovaOllamaEngine."""
+        try:
+            result = self.run(db, conversation_id, max_tool_rounds=max_tool_rounds)
+        except Exception as exc:
+            yield {"type": "error", "message": str(exc)}
+            return
+        for label in result.get("tools_used") or []:
+            yield {"type": "tool", "label": label}
+        reply = result.get("reply", "")
+        chunk_size = 24
+        for i in range(0, len(reply), chunk_size):
+            yield {"type": "token", "content": reply[i : i + chunk_size]}
+        yield {
+            "type": "done",
+            "reply": reply,
+            "tools_used": result.get("tools_used") or [],
+            "pending_action": result.get("pending_action"),
+            "model": result.get("model", self.primary_model),
         }

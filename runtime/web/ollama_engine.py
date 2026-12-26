@@ -339,7 +339,7 @@ class NovaOllamaEngine:
                 "tools": tools,
                 "stream": False,
                 "think": False,
-                "options": {"temperature": 0.4, "num_ctx": 6144},
+                "options": {"temperature": 0.4, "num_ctx": 3072},
             }
             data = self._post_chat(payload)
             assistant_msg = data.get("message", {}) if isinstance(data, dict) else {}
@@ -461,7 +461,7 @@ class NovaOllamaEngine:
                 "tools": [] if is_last_round else tools,
                 "stream": True,
                 "think": False,
-                "options": {"temperature": 0.4, "num_ctx": 6144},
+                "options": {"temperature": 0.4, "num_ctx": 3072},
             }
 
             assistant_content = ""

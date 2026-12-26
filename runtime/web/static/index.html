@@ -111,19 +111,46 @@
       transition: opacity 0.35s ease;
     }
 
+    @keyframes cosmicDrift {
+      0% {
+        transform: scale(1.0) translate(0, 0);
+      }
+
+      100% {
+        transform: scale(1.07) translate(-12px, -8px);
+      }
+    }
+
+    .bg-vignette {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      pointer-events: none;
+      background: radial-gradient(circle at center, rgba(6, 7, 11, 0.20) 0%, rgba(6, 7, 11, 0.80) 100%);
+    }
+
     [data-theme="light"] .bg-blackhole,
     [data-theme="light"] .bg-vignette,
-    [data-theme="light"] .bg-grid,
-    [data-theme="light"] #neuralCanvas {
+    [data-theme="light"] .bg-grid {
       display: none !important;
       background: none !important;
       opacity: 0 !important;
     }
+
     [data-theme="light"] .composer {
       box-shadow: 0 6px 24px rgba(15, 23, 42, 0.08);
     }
+
     [data-theme="light"] .bubble {
       box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+    }
+    [data-theme="light"] .ctx-menu,
+    [data-theme="light"] .modal,
+    [data-theme="light"] .toast {
+      box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14);
+    }
+    [data-theme="light"] .drop-overlay {
+      background: rgba(250, 249, 246, 0.88);
     }
 
     .bg-grid {
@@ -778,6 +805,10 @@
       to {
         background-position: -240% 0;
       }
+    }
+
+    [data-theme="light"] h1 {
+      background-image: linear-gradient(110deg, #9a3412, #c95d36, #b45309, #9a3412);
     }
 
     .welcome p {
@@ -1634,6 +1665,10 @@
     function spawnRipple(x = W * 0.5, y = H * 0.8) { ripples.push({ x, y, r: 10, a: 0.55 }); }
 
     function drawCanvas() {
+      if (document.documentElement.getAttribute("data-theme") === "light") {
+        requestAnimationFrame(drawCanvas);
+        return;
+      }
       ctx.clearRect(0, 0, W, H);
       const speedMult = state.busy ? 3.0 : 1.0;
       const cs = getComputedStyle(document.documentElement);
@@ -2285,7 +2320,8 @@
       setBusy(true);
       const mode = $("modeSelect").value;
       try {
-        if (mode === "nova-ollama") await sendStreaming(text, mode);
+        const streamModes = new Set(["nova-fusion", "nova-standalone", "nova-grok", "nova-agent", "nova-ollama"]);
+        if (streamModes.has(mode)) await sendStreaming(text, mode);
         else await sendNonStreaming(text, mode);
       } finally {
         setBusy(false); $("msgInput").focus();

@@ -132,13 +132,66 @@ class NovaGrokEngine:
             "model": used_model,
         }
 
+    def run_stream(self, database: NovaDB, conv_id: str, temperature: float = 0.5):
+        api_key = _get_grok_key()
+        if not api_key:
+            yield {"type": "error", "message": "GROK_API_KEY / XAI_API_KEY is not configured in .env"}
+            return
+        messages = self._build_messages(database, conv_id)
+        headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+        last_error: str = "Unknown error"
+
+        for model_name in dict.fromkeys(m for m in GROK_CANDIDATE_MODELS if m):
+            payload = {
+                "model": model_name,
+                "messages": messages,
+                "temperature": temperature,
+                "stream": True,
+            }
+            full_text = ""
+            try:
+                with httpx.Client(timeout=90.0) as client:
+                    with client.stream("POST", self.api_url, headers=headers, json=payload) as resp:
+                        if resp.status_code in {400, 404}:
+                            last_error = f"Grok model {model_name} unavailable ({resp.status_code})"
+                            continue
+                        resp.raise_for_status()
+                        for line in resp.iter_lines():
+                            if not line or not line.startswith("data: "):
+                                continue
+                            data_str = line[6:].strip()
+                            if data_str == "[DONE]":
+                                break
+                            chunk = json.loads(data_str)
+                            delta = chunk.get("choices", [{}])[0].get("delta", {})
+                            piece = delta.get("content") or ""
+                            if piece:
+                                full_text += piece
+                                yield {"type": "token", "content": piece}
+                yield {
+                    "type": "done",
+                    "reply": full_text.strip() or "No response from Grok.",
+                    "tools_used": [],
+                    "pending_action": None,
+                    "model": model_name,
+                }
+                return
+            except Exception as exc:
+                last_error = str(exc)
+                if full_text:
+                    yield {"type": "error", "message": f"Grok stream interrupted: {exc}"}
+                    return
+
+        yield {"type": "error", "message": f"Grok streaming failed: {last_error}"}
+
 
 class NovaFusionEngine:
     """Integrates & merges Local 4B GGUF, Gemini API, and Grok API with smart routing + fallback."""
 
     LOCAL_ACTION_RE = re.compile(
-        r"\b(note|file|folder|workspace|document|docs?|pdf|pptx|docx|summarize|summary|"
-        r"remember|memory|memories|open\s+(notepad|calc|explorer|code|mspaint|url|http)|move\s+)\b",
+        r"\b(notes?|files?|folders?|workspace|documents?|docs?|pdfs?|pptx|docx|uploads?|uploaded|"
+        r"summari[sz]e|summary|remember|memory|memories|move|"
+        r"open\s+(notepad|calc|explorer|code|mspaint|url|https?))\b",
         re.IGNORECASE,
     )
     CODING_RE = re.compile(
@@ -292,6 +345,81 @@ class NovaFusionEngine:
             "pending_action": pending_action,
             "model": f"Council ({' + '.join(contributors)})",
         }
+
+    def _stream_one(self, key: str, database: NovaDB, conv_id: str):
+        if key == "grok":
+            if self.grok is None or not self.grok.is_available():
+                raise RuntimeError("Grok API not configured")
+            yield from self.grok.run_stream(database, conv_id)
+            return
+        if key == "gemini":
+            if self.gemini is None or not os.getenv("GEMINI_API_KEY", "").strip():
+                raise RuntimeError("Gemini API not configured")
+            if hasattr(self.gemini, "run_stream"):
+                yield from self.gemini.run_stream(database, conv_id)
+            else:
+                res = self.gemini.run(database, conv_id)
+                yield {"type": "token", "content": res["reply"]}
+                yield {"type": "done", **res}
+            return
+        if key == "4b":
+            if self.gguf is None or not self.gguf.is_available():
+                raise RuntimeError("4B Standalone GGUF not available")
+            if hasattr(self.gguf, "run_stream"):
+                yield from self.gguf.run_stream(database, conv_id)
+            else:
+                res = self.gguf.run(database, conv_id)
+                for lbl in res.get("tools_used") or []:
+                    yield {"type": "tool", "label": lbl}
+                reply = res["reply"]
+                for i in range(0, len(reply), 24):
+                    yield {"type": "token", "content": reply[i : i + 24]}
+                yield {"type": "done", **res}
+            return
+        raise RuntimeError(f"Unknown model key: {key}")
+
+    def run_auto_stream(self, database: NovaDB, conv_id: str, user_text: str):
+        if self.LOCAL_ACTION_RE.search(user_text):
+            order, route_reason = ["4b", "gemini", "grok"], "Local/Action Route"
+        elif self.CODING_RE.search(user_text):
+            order, route_reason = ["gemini", "grok", "4b"], "Coding Route"
+        else:
+            order, route_reason = ["grok", "gemini", "4b"], "General Route"
+
+        labels = {"4b": "4B Standalone", "gemini": "Gemini", "grok": "Grok"}
+        errors: list[str] = []
+
+        for key in order:
+            emitted_any = False
+            failed_before_output = False
+            try:
+                for ev in self._stream_one(key, database, conv_id):
+                    if ev.get("type") == "error" and not emitted_any:
+                        errors.append(f"{key}: {ev.get('message')}")
+                        failed_before_output = True
+                        break
+                    if ev.get("type") == "token":
+                        emitted_any = True
+                    if ev.get("type") == "done":
+                        route_badge = f"{route_reason} → {labels[key]}"
+                        tools = [route_badge, *(ev.get("tools_used") or [])]
+                        yield {"type": "tool", "label": route_badge}
+                        yield {
+                            **ev,
+                            "tools_used": tools,
+                            "model": f"Fusion ({labels[key]})",
+                        }
+                        return
+                    yield ev
+                if not failed_before_output:
+                    return
+            except Exception as exc:
+                errors.append(f"{key}: {exc}")
+                if emitted_any:
+                    yield {"type": "error", "message": str(exc)}
+                    return
+
+        yield {"type": "error", "message": "All 3 models failed: " + " | ".join(errors)}
 
 class ConversationRequest(BaseModel):
     title: str = "New Chat"
@@ -726,21 +854,28 @@ def create_app(
         content = request.content.strip()
         if not content:
             raise HTTPException(status_code=422, detail="Message cannot be empty")
-        if request.mode != "nova-ollama":
-            raise HTTPException(
-                status_code=400,
-                detail="Streaming is currently only available in NOVA Local - Ollama mode",
-            )
-        oll = application.state.ollama_engine
-        if oll is None:
-            raise HTTPException(status_code=503, detail="Ollama engine is not available")
+
+        streamable = {"nova-fusion", "nova-standalone", "nova-grok", "nova-agent", "nova-ollama"}
+        if request.mode not in streamable:
+            raise HTTPException(status_code=400, detail=f"Streaming not supported for mode: {request.mode}")
 
         user_message = database.add_message(conv_id, "user", content)
+
+        def _pick_generator():
+            if request.mode == "nova-ollama":
+                return application.state.ollama_engine.run_stream(database, conv_id, model=request.ollama_model)
+            if request.mode == "nova-fusion":
+                return application.state.fusion_engine.run_auto_stream(database, conv_id, content)
+            if request.mode == "nova-grok":
+                return application.state.grok_engine.run_stream(database, conv_id)
+            if request.mode == "nova-agent":
+                return application.state.agent_engine.run_stream(database, conv_id)
+            return application.state.fusion_engine._stream_one("4b", database, conv_id)
 
         def event_stream():
             yield f"data: {json.dumps({'type': 'user_message', 'user_message': user_message})}\n\n"
             try:
-                for event in oll.run_stream(database, conv_id, model=request.ollama_model):
+                for event in _pick_generator():
                     if event.get("type") == "done":
                         assistant_message = database.add_message(conv_id, "assistant", event["reply"])
                         event = {**event, "message": assistant_message}

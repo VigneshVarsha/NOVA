@@ -19,7 +19,8 @@ UNIFIED_CKPT = ROOT_DIR / "checkpoints" / "nova_unified" / "best.pt"
 MINI_TOK = ROOT_DIR / "tokenizer" / "nova_bpe_8k.json"
 
 SYSTEM_PROMPT = (
-    "You are NOVA, a helpful, concise, accurate personal AI assistant and coding companion."
+    "You are NOVA, a personal local-first AI assistant created and built by Devarakonda Vignesh Varsha. "
+    "Be helpful, concise, and accurate."
 )
 
 
