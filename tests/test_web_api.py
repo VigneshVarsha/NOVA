@@ -35,7 +35,9 @@ def test_chat_health_and_approved_note_action(tmp_path) -> None:
         )
         pending_action = note.json()["pending_action"]
         assert pending_action["status"] == "pending"
-        assert client.get("/api/memories").json() == []
+        # Creator identity is auto-seeded, and the note is NOT saved until approved.
+        initial_memories = client.get("/api/memories").json()
+        assert [m["key"] for m in initial_memories] == ["creator"]
         actions = client.get(f"/api/conversations/{conversation_id}/actions")
         assert actions.json()[0]["status"] == "pending"
 
@@ -46,6 +48,6 @@ def test_chat_health_and_approved_note_action(tmp_path) -> None:
         assert decision.status_code == 200
         assert decision.json()["status"] == "executed"
         memories = client.get("/api/memories").json()
-        assert len(memories) == 1
-        assert memories[0]["value"] == "remember to stretch"
+        assert any(m["value"] == "remember to stretch" for m in memories)
+        assert any(m["key"] == "creator" and "Devarakonda Vignesh Varsha" in m["value"] for m in memories)
         assert client.get("/").status_code == 200

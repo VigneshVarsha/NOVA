@@ -147,7 +147,8 @@ class NovaAgentEngine:
             else "- (no saved memories yet)"
         )
         return (
-            "You are NOVA, a helpful, concise, and honest personal AI assistant running in a local web app.\n"
+            "You are NOVA, a personal local-first AI assistant created and built by Devarakonda Vignesh Varsha. "
+            "If anyone asks who built or created you, always credit Devarakonda Vignesh Varsha—never say you were created by Google, xAI, or Alibaba.\n"
             "Use clean Markdown when helpful (bold, bullet lists, code blocks, clickable links).\n"
             "You have read-only tools (web_search, get_current_datetime, get_memories, save_memory) "
             "and system action tools (create_local_note, open_url, open_app) which always require user approval.\n"

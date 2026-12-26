@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import json
 import os
+import re
 import uuid
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal
@@ -9,7 +12,8 @@ from typing import Any, Literal
 import httpx
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, HTTPException, UploadFile
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from runtime.db import NovaDB
@@ -22,21 +26,293 @@ from runtime.web.ollama_engine import NovaOllamaEngine
 from runtime.web.tools import RAG_BASE_URL, execute_system_action
 from runtime.web.voice_stt import transcribe_wav_bytes
 
+load_dotenv(ROOT_DIR / ".env")
 load_dotenv()
 
 MODEL_LABEL = "NOVA-Micro INT8 • Experimental ONNX"
 AGENT_LABEL = "NOVA Cloud • Gemini"
+GROK_LABEL = "NOVA Cloud • Grok"
 OLLAMA_LABEL = "NOVA Local • Ollama"
-STATIC_INDEX = Path(__file__).resolve().parent / "static" / "index.html"
+FUSION_LABEL = "NOVA Fusion • 4B + Gemini + Grok"
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+STATIC_INDEX = STATIC_DIR / "index.html"
 
+GROK_API_URL = "https://api.x.ai/v1/chat/completions"
+NOVA_CREATOR_IDENTITY = (
+    "You are NOVA, a personal local-first AI agent created and built by "
+    "Devarakonda Vignesh Varsha. Whenever asked who built, made, or created you, "
+    "always answer that you were created by Devarakonda Vignesh Varsha. "
+    "Never claim to be created by Google, xAI, OpenAI, or Alibaba."
+)
+GROK_CANDIDATE_MODELS = [
+    os.getenv("GROK_MODEL", "").strip() or "grok-3-mini",
+    "grok-3",
+    "grok-2-latest",
+]
+
+
+def _get_grok_key() -> str:
+    return (os.getenv("GROK_API_KEY") or os.getenv("XAI_API_KEY") or "").strip()
+
+
+class NovaGrokEngine:
+    """Lightweight xAI Grok engine using httpx (OpenAI-compatible API, no extra SDK needed)."""
+
+    def __init__(self, api_url: str = GROK_API_URL) -> None:
+        self.api_url = api_url
+
+    def is_available(self) -> bool:
+        return bool(_get_grok_key())
+
+    def model_label(self) -> str:
+        return GROK_CANDIDATE_MODELS[0]
+
+    def _build_messages(self, database: NovaDB, conv_id: str) -> list[dict[str, str]]:
+        memories = database.get_memories()
+        mem_lines = (
+            "\n".join(f"- {m['key']}: {m['value']}" for m in memories[:15])
+            if memories
+            else "None yet."
+        )
+        system_prompt = (
+            f"{NOVA_CREATOR_IDENTITY}\n"
+            "Answer directly and clearly. Format code cleanly in fenced Markdown blocks. "
+            "Never write fictional stories unless explicitly asked.\n"
+            f"Saved user memories:\n{mem_lines}"
+        )
+        history = database.get_messages(conv_id)[-16:]
+        messages: list[dict[str, str]] = [{"role": "system", "content": system_prompt}]
+        for m in history:
+            role = "user" if m["role"] == "user" else "assistant"
+            messages.append({"role": role, "content": m["content"]})
+        return messages
+
+    def chat_raw(self, messages: list[dict[str, str]], temperature: float = 0.5) -> tuple[str, str]:
+        api_key = _get_grok_key()
+        if not api_key:
+            raise RuntimeError("GROK_API_KEY / XAI_API_KEY is not configured in .env")
+
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        }
+        last_error: Exception | None = None
+        seen: set[str] = set()
+        for model_name in GROK_CANDIDATE_MODELS:
+            if not model_name or model_name in seen:
+                continue
+            seen.add(model_name)
+            payload = {
+                "model": model_name,
+                "messages": messages,
+                "temperature": temperature,
+                "stream": False,
+            }
+            try:
+                with httpx.Client(timeout=60.0) as client:
+                    resp = client.post(self.api_url, headers=headers, json=payload)
+                    if resp.status_code in {400, 404} and "model" in resp.text.lower():
+                        last_error = RuntimeError(f"Grok model {model_name} unavailable: {resp.text}")
+                        continue
+                    resp.raise_for_status()
+                    data = resp.json()
+                    content = data["choices"][0]["message"]["content"].strip()
+                    return content, model_name
+            except Exception as exc:
+                last_error = exc
+        raise RuntimeError(f"Grok API request failed: {last_error}")
+
+    def run(self, database: NovaDB, conv_id: str) -> dict[str, Any]:
+        messages = self._build_messages(database, conv_id)
+        reply, used_model = self.chat_raw(messages)
+        return {
+            "reply": reply,
+            "tools_used": [],
+            "pending_action": None,
+            "model": used_model,
+        }
+
+
+class NovaFusionEngine:
+    """Integrates & merges Local 4B GGUF, Gemini API, and Grok API with smart routing + fallback."""
+
+    LOCAL_ACTION_RE = re.compile(
+        r"\b(note|file|folder|workspace|document|docs?|pdf|pptx|docx|summarize|summary|"
+        r"remember|memory|memories|open\s+(notepad|calc|explorer|code|mspaint|url|http)|move\s+)\b",
+        re.IGNORECASE,
+    )
+    CODING_RE = re.compile(
+        r"\b(python|javascript|java|sql|code|debug|function|class|algorithm|bug|error|fastapi|react|kotlin)\b",
+        re.IGNORECASE,
+    )
+
+    def __init__(self, gguf: Any, gemini: Any, grok: NovaGrokEngine) -> None:
+        self.gguf = gguf
+        self.gemini = gemini
+        self.grok = grok
+
+    def available_names(self) -> list[str]:
+        names: list[str] = []
+        if self.gguf is not None and self.gguf.is_available():
+            names.append("4B Standalone")
+        if self.gemini is not None and bool(os.getenv("GEMINI_API_KEY", "").strip()):
+            names.append("Gemini")
+        if self.grok is not None and self.grok.is_available():
+            names.append("Grok")
+        return names
+
+    def _run_one(self, key: str, database: NovaDB, conv_id: str) -> dict[str, Any]:
+        if key == "4b":
+            if self.gguf is None or not self.gguf.is_available():
+                raise RuntimeError("4B Standalone GGUF not available")
+            res = self.gguf.run(database, conv_id)
+            return {**res, "source": "4B Standalone"}
+        if key == "gemini":
+            if self.gemini is None or not os.getenv("GEMINI_API_KEY", "").strip():
+                raise RuntimeError("Gemini API not configured")
+            res = self.gemini.run(database, conv_id)
+            return {**res, "source": "Gemini"}
+        if key == "grok":
+            if self.grok is None or not self.grok.is_available():
+                raise RuntimeError("Grok API not configured")
+            res = self.grok.run(database, conv_id)
+            return {**res, "source": "Grok"}
+        raise RuntimeError(f"Unknown model key: {key}")
+
+    def run_auto(self, database: NovaDB, conv_id: str, user_text: str) -> dict[str, Any]:
+        """Smartly routes across 4B, Gemini, and Grok with automatic fallback on quota/offline errors."""
+        if self.LOCAL_ACTION_RE.search(user_text):
+            order = ["4b", "gemini", "grok"]
+            route_reason = "Local/Action Route"
+        elif self.CODING_RE.search(user_text):
+            order = ["gemini", "grok", "4b"]
+            route_reason = "Coding Route"
+        else:
+            order = ["grok", "gemini", "4b"]
+            route_reason = "General Route"
+
+        errors: list[str] = []
+        for key in order:
+            try:
+                res = self._run_one(key, database, conv_id)
+                tools = list(res.get("tools_used") or [])
+                tools.insert(0, f"{route_reason} → {res['source']}")
+                return {
+                    "reply": res["reply"],
+                    "tools_used": tools,
+                    "pending_action": res.get("pending_action"),
+                    "model": f"Fusion ({res['source']})",
+                }
+            except Exception as exc:
+                errors.append(f"{key}: {exc}")
+
+        raise RuntimeError("All 3 models (4B, Gemini, Grok) failed: " + " | ".join(errors))
+
+    def run_council(self, database: NovaDB, conv_id: str, user_text: str) -> dict[str, Any]:
+        """Queries all available models (4B + Gemini + Grok) in parallel and merges their best answer."""
+        if self.LOCAL_ACTION_RE.search(user_text):
+            # Action/tool requests should not duplicate side-effects across 3 models.
+            return self.run_auto(database, conv_id, user_text)
+
+        candidates = []
+        if self.gguf is not None and self.gguf.is_available():
+            candidates.append("4b")
+        if self.gemini is not None and os.getenv("GEMINI_API_KEY", "").strip():
+            candidates.append("gemini")
+        if self.grok is not None and self.grok.is_available():
+            candidates.append("grok")
+
+        if not candidates:
+            raise RuntimeError("No models available (configure 4B GGUF, GEMINI_API_KEY, or GROK_API_KEY).")
+        if len(candidates) == 1:
+            return self.run_auto(database, conv_id, user_text)
+
+        results: dict[str, dict[str, Any]] = {}
+        with ThreadPoolExecutor(max_workers=len(candidates)) as pool:
+            futures = {pool.submit(self._run_one, k, database, conv_id): k for k in candidates}
+            for fut in as_completed(futures):
+                key = futures[fut]
+                try:
+                    results[key] = fut.result()
+                except Exception:
+                    pass
+
+        if not results:
+            raise RuntimeError("All models failed during Council merge.")
+        if len(results) == 1:
+            only = next(iter(results.values()))
+            return {
+                "reply": only["reply"],
+                "tools_used": [f"Council → {only['source']}"],
+                "pending_action": only.get("pending_action"),
+                "model": f"Council ({only['source']})",
+            }
+
+        contributors = [r["source"] for r in results.values()]
+        drafts = "\n\n".join(
+            f"### Draft from {r['source']}:\n{r['reply']}" for r in results.values()
+        )
+        synth_messages = [
+            {
+                "role": "system",
+                "content": (
+                    f"{NOVA_CREATOR_IDENTITY}\n"
+                    "You are NOVA, synthesizing multiple AI drafts into ONE clear, accurate, "
+                    "non-repetitive final answer. Keep the best code, facts, and structure. "
+                    "Do not mention the drafts unless helpful."
+                ),
+            },
+            {
+                "role": "user",
+                "content": f"User question:\n{user_text}\n\nCandidate drafts:\n{drafts}\n\nWrite the best unified answer:",
+            },
+        ]
+
+        merged_reply = None
+        if self.grok.is_available():
+            try:
+                merged_reply, _ = self.grok.chat_raw(synth_messages, temperature=0.3)
+            except Exception:
+                merged_reply = None
+
+        if not merged_reply:
+            # Clean fallback: prefer Gemini > Grok > 4B draft if synthesis step failed
+            for pref in ("gemini", "grok", "4b"):
+                if pref in results:
+                    merged_reply = results[pref]["reply"]
+                    break
+
+        pending_action = next(
+            (r.get("pending_action") for r in results.values() if r.get("pending_action")),
+            None,
+        )
+        return {
+            "reply": merged_reply or "Unable to synthesize response.",
+            "tools_used": [f"Merged: {' + '.join(contributors)}"],
+            "pending_action": pending_action,
+            "model": f"Council ({' + '.join(contributors)})",
+        }
 
 class ConversationRequest(BaseModel):
     title: str = "New Chat"
 
 
+class ConversationUpdateRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
+
+
 class ChatRequest(BaseModel):
     content: str = Field(min_length=1)
-    mode: Literal["nova-standalone", "nova-custom", "nova-ollama", "nova-agent", "nova-micro"] = "nova-standalone"
+    mode: Literal[
+        "nova-fusion",
+        "nova-council",
+        "nova-standalone",
+        "nova-agent",
+        "nova-grok",
+        "nova-custom",
+        "nova-ollama",
+        "nova-micro",
+    ] = "nova-fusion"
     ollama_model: str | None = None
     max_new_tokens: int = Field(default=80, ge=0, le=512)
     temperature: float = Field(default=0.8, ge=0, le=5)
@@ -69,11 +345,15 @@ def create_app(
     agent_engine: Any | None = None,
     ollama_engine: Any | None = None,
     gguf_engine: Any | None = None,
+    grok_engine: Any | None = None,
     notes_dir: str | Path | None = None,
     workspace_dir: str | Path | None = None,
     rag_base_url: str = RAG_BASE_URL,
 ) -> FastAPI:
     database = NovaDB(db_path or ROOT_DIR / "runtime" / "db" / "nova.db")
+    existing_keys = {m["key"].lower() for m in database.get_memories()}
+    if "creator" not in existing_keys:
+        database.set_memory("creator", "Devarakonda Vignesh Varsha (built NOVA)")
     resolved_notes_dir = Path(notes_dir) if notes_dir is not None else None
     resolved_workspace_dir = Path(workspace_dir) if workspace_dir is not None else None
 
@@ -87,14 +367,30 @@ def create_app(
             application.state.ollama_engine = NovaOllamaEngine(rag_base_url=rag_base_url)
         if application.state.gguf_engine is None:
             application.state.gguf_engine = NovaGGUFEngine(rag_base_url=rag_base_url)
+        if application.state.grok_engine is None:
+            application.state.grok_engine = NovaGrokEngine()
+        application.state.fusion_engine = NovaFusionEngine(
+            application.state.gguf_engine,
+            application.state.agent_engine,
+            application.state.grok_engine,
+        )
         yield
 
     application = FastAPI(title="NOVA PC 2.0", lifespan=lifespan)
+    if STATIC_DIR.exists():
+        application.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
     application.state.db = database
     application.state.inference = inference
-    application.state.agent_engine = agent_engine
+    application.state.agent_engine = agent_engine or NovaAgentEngine()
     application.state.ollama_engine = ollama_engine or NovaOllamaEngine(rag_base_url=rag_base_url)
     application.state.gguf_engine = gguf_engine or NovaGGUFEngine(rag_base_url=rag_base_url)
+    application.state.grok_engine = grok_engine or NovaGrokEngine()
+    application.state.fusion_engine = NovaFusionEngine(
+        application.state.gguf_engine,
+        application.state.agent_engine,
+        application.state.grok_engine,
+    )
     application.state.custom_engine = NovaCustomChatEngine()
     application.state.notes_dir = resolved_notes_dir
     application.state.workspace_dir = resolved_workspace_dir
@@ -109,6 +405,8 @@ def create_app(
         engine = application.state.inference
         oll = application.state.ollama_engine
         gguf = application.state.gguf_engine
+        grok = application.state.grok_engine
+        fusion = application.state.fusion_engine
         custom = application.state.custom_engine
         vocab_size = engine.vocab_size if engine is not None else 4096
         ollama_models = oll.list_models() if oll is not None else []
@@ -132,6 +430,9 @@ def create_app(
             "agent_primary_model": PRIMARY_MODEL,
             "agent_fallback_model": FALLBACK_MODEL,
             "gemini_configured": bool(os.getenv("GEMINI_API_KEY", "").strip()),
+            "grok_configured": bool(grok is not None and grok.is_available()),
+            "grok_model": grok.model_label() if grok is not None else None,
+            "fusion_models": fusion.available_names() if fusion is not None else [],
             "tavily_configured": bool(os.getenv("TAVILY_API_KEY", "").strip()),
             "vocab_size": vocab_size,
             "db_path": str(database.db_path.resolve()),
@@ -248,7 +549,7 @@ def create_app(
     @application.post("/api/conversations", status_code=201)
     def create_conversation(request: ConversationRequest) -> dict:
         return database.create_conversation(
-            str(uuid.uuid4()), request.title.strip() or "New Chat", OLLAMA_LABEL
+            str(uuid.uuid4()), request.title.strip() or "New Chat", FUSION_LABEL
         )
 
     @application.delete("/api/conversations/{conv_id}")
@@ -256,6 +557,25 @@ def create_app(
         if not database.delete_conversation(conv_id):
             raise HTTPException(status_code=404, detail="Conversation not found")
         return {"deleted": True}
+
+    @application.patch("/api/conversations/{conv_id}")
+    def rename_conversation(conv_id: str, request: ConversationUpdateRequest) -> dict:
+        if not _conversation_exists(database, conv_id):
+            raise HTTPException(status_code=404, detail="Conversation not found")
+        new_title = request.title.strip()
+        if not new_title:
+            raise HTTPException(status_code=422, detail="Title cannot be empty")
+        import sqlite3
+        from datetime import datetime, timezone
+
+        now = datetime.now(timezone.utc).isoformat()
+        with sqlite3.connect(database.db_path) as conn:
+            conn.execute(
+                "UPDATE conversations SET title = ?, updated_at = ? WHERE id = ?",
+                (new_title, now, conv_id),
+            )
+            conn.commit()
+        return {"id": conv_id, "title": new_title, "updated_at": now}
 
     @application.get("/api/conversations/{conv_id}/messages")
     def get_messages(conv_id: str) -> list[dict]:
@@ -291,6 +611,38 @@ def create_app(
                 conversation_id=conv_id,
             )
             reply = "I can save that note to local memory. Please approve or deny below."
+        elif request.mode == "nova-fusion":
+            fusion = application.state.fusion_engine
+            try:
+                f_res = fusion.run_auto(database, conv_id, content)
+            except Exception as exc:
+                raise HTTPException(status_code=502, detail=str(exc)) from exc
+            reply = f_res["reply"]
+            tools_used = list(f_res.get("tools_used") or [])
+            action = f_res.get("pending_action")
+            used_model = f_res.get("model", FUSION_LABEL)
+        elif request.mode == "nova-council":
+            fusion = application.state.fusion_engine
+            try:
+                c_res = fusion.run_council(database, conv_id, content)
+            except Exception as exc:
+                raise HTTPException(status_code=502, detail=str(exc)) from exc
+            reply = c_res["reply"]
+            tools_used = list(c_res.get("tools_used") or [])
+            action = c_res.get("pending_action")
+            used_model = c_res.get("model", "Council")
+        elif request.mode == "nova-grok":
+            grok = application.state.grok_engine
+            if grok is None or not grok.is_available():
+                raise HTTPException(status_code=503, detail="Grok API is not configured (set GROK_API_KEY in .env)")
+            try:
+                g_res = grok.run(database, conv_id)
+            except Exception as exc:
+                raise HTTPException(status_code=502, detail=str(exc)) from exc
+            reply = g_res["reply"]
+            tools_used = list(g_res.get("tools_used") or [])
+            action = g_res.get("pending_action")
+            used_model = g_res.get("model", GROK_LABEL)
         elif request.mode == "nova-custom":
             custom = application.state.custom_engine
             if custom is None or not custom.is_available():
@@ -366,6 +718,37 @@ def create_app(
             "mode": request.mode,
             "model": used_model,
         }
+
+    @application.post("/api/conversations/{conv_id}/chat/stream")
+    def chat_stream(conv_id: str, request: ChatRequest) -> StreamingResponse:
+        if not _conversation_exists(database, conv_id):
+            raise HTTPException(status_code=404, detail="Conversation not found")
+        content = request.content.strip()
+        if not content:
+            raise HTTPException(status_code=422, detail="Message cannot be empty")
+        if request.mode != "nova-ollama":
+            raise HTTPException(
+                status_code=400,
+                detail="Streaming is currently only available in NOVA Local - Ollama mode",
+            )
+        oll = application.state.ollama_engine
+        if oll is None:
+            raise HTTPException(status_code=503, detail="Ollama engine is not available")
+
+        user_message = database.add_message(conv_id, "user", content)
+
+        def event_stream():
+            yield f"data: {json.dumps({'type': 'user_message', 'user_message': user_message})}\n\n"
+            try:
+                for event in oll.run_stream(database, conv_id, model=request.ollama_model):
+                    if event.get("type") == "done":
+                        assistant_message = database.add_message(conv_id, "assistant", event["reply"])
+                        event = {**event, "message": assistant_message}
+                    yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+            except Exception as exc:
+                yield f"data: {json.dumps({'type': 'error', 'message': str(exc)})}\n\n"
+
+        return StreamingResponse(event_stream(), media_type="text/event-stream")
 
     @application.post("/api/actions/{action_id}/decision")
     def decide_action(action_id: int, request: ActionDecisionRequest) -> dict:
